@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111813">
+  <meta name="description" content="以第一人称或全身视角探索幽林，自由挑战昆虫首领。">
+  <title>虫境远征 · 幽林探索</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="world.js" defer></script>
+  <script src="equipment.js" defer></script>
+  <script src="assets/ground-texture.js" defer></script>
+  <script src="game.js" defer></script>
+  <script src="weapon.js" defer></script>
+  <script src="monsters.js" defer></script>
+  <script src="view.js" defer></script>
+  <script src="ui.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"><i></i></span>
+        <div><strong>虫境远征</strong><small>INSECT CHRONICLE</small></div>
+      </div>
+      <div class="header-progress">
+        <span class="progress-symbol" aria-hidden="true">✧</span>
+        <div class="progress-detail"><span>击败首领</span><progress id="progress" max="5" value="0" aria-label="击败首领"></progress></div>
+        <strong id="progress-text">0 / 5</strong>
+      </div>
+      <div class="top-actions">
+        <button class="icon-button" id="sound" type="button" aria-label="开启音效" aria-pressed="false" title="开启音效"><span aria-hidden="true">♬</span></button>
+        <button class="bag-button" id="bag-toggle" type="button"><span aria-hidden="true">▣</span> 背包 <b id="bag-count">0/25</b></button>
+        <button class="help-button" id="help" type="button"><span aria-hidden="true">?</span> 玩法</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="game-shell">
+    <div class="game-grid">
+      <section class="scene-frame" aria-label="森林探索">
+        <canvas id="scene" tabindex="0" aria-label="森林画面，使用键盘或屏幕按钮探索" aria-describedby="keyboard-guide"></canvas>
+        <div class="scene-location"><span class="section-mark"><i></i> 林间探索</span><h1 id="location">蜜露林</h1><span id="elevation" hidden></span></div>
+        <div class="scene-navigation">
+          <div class="radar-panel">
+            <canvas id="radar" width="192" height="192" role="img" aria-label="战斗雷达，金色菱形为首领，红点为小怪，上方代表角色前方"></canvas>
+            <p class="remaining" id="remaining" role="status">小怪 3 / 3</p>
+          </div>
+          <div class="waypoint" id="waypoint">
+            <span id="waypoint-arrow" aria-hidden="true" hidden>▲</span>
+            <div><strong id="waypoint-name">蜂王</strong><span id="waypoint-detail">沿金线前往领地</span></div>
+          </div>
+        </div>
+        <div class="crosshair" aria-hidden="true"><i></i></div>
+        <div class="scene-bottom">
+          <div class="player-vitals">
+            <span><strong>叶刃骑士 <small id="level">Lv.1</small></strong><b id="health-label">112 / 112</b></span>
+            <progress id="health" aria-label="骑士生命" value="112" max="112"></progress>
+            <button class="quiver" id="quiver" type="button" disabled title="换箭种（F）">➷ <span id="quiver-count">箭矢 12/36</span></button>
+            <div class="weapon-switch" aria-label="切换攻击武器">
+              <button id="use-melee" type="button" aria-pressed="true"><kbd>Z</kbd> 近战</button>
+              <button id="use-ranged" type="button" aria-pressed="false"><kbd>X</kbd> 弓</button>
+            </div>
+          </div>
+          <div class="scene-shortcuts">
+            <div class="ability-bar" aria-label="玩家技能与格挡">
+              <button id="skill-1" type="button" data-control="skill1"><kbd>1</kbd><span id="skill-state-1">裂风斩</span></button>
+              <button id="skill-2" type="button" data-control="skill2"><kbd>2</kbd><span id="skill-state-2">震地波</span></button>
+              <button id="skill-3" type="button" data-control="skill3"><kbd>3</kbd><span id="skill-state-3">星落</span></button>
+              <button id="block" type="button" data-control="block" aria-pressed="false"><kbd>L</kbd><span>举盾</span></button>
+            </div>
+            <div class="scene-actions">
+              <button class="secondary" id="perspective" type="button" aria-pressed="false">全身视角 <kbd>V</kbd></button>
+              <button class="secondary potion-shortcut" id="potion-shortcut" type="button" disabled><span id="potion-shortcut-label">药水</span> <kbd>R</kbd></button>
+              <button class="secondary speed-shortcut" id="speed-shortcut" type="button" disabled><span id="speed-shortcut-label">体力药</span> <kbd>T</kbd></button>
+              <button class="secondary" id="look" type="button">鼠标视角</button>
+              <button class="secondary" id="scene-bag" type="button">背包 <kbd>B</kbd></button>
+              <button class="secondary" id="toggle-map" type="button" aria-expanded="true" aria-controls="field-panel">地图 <kbd>M</kbd></button>
+            </div>
+          </div>
+        </div>
+        <div class="scene-message" id="scene-message" role="status" hidden></div>
+        <button type="button" class="pickup" id="pickup" hidden><kbd>E</kbd><span class="pickup-copy"><span id="pickup-label"></span><small id="pickup-upgrade" hidden></small></span></button>
+        <div class="enemy-hud" id="enemy-hud" hidden>
+          <strong id="combat-name"></strong><span id="combat-effect" hidden></span><progress id="combat-hp" aria-label="怪物生命"></progress>
+        </div>
+        <div class="mobile-pad" aria-label="触屏控制">
+          <div class="move-pad" aria-label="移动">
+            <button type="button" data-control="forward" aria-label="向前移动">▲</button>
+            <button type="button" data-control="strafeLeft" aria-label="向左移动">◀</button>
+            <button type="button" data-control="back" aria-label="向后移动">▼</button>
+            <button type="button" data-control="strafeRight" aria-label="向右移动">▶</button>
+          </div>
+          <div class="touch-actions">
+            <button type="button" data-control="dash" aria-label="闪避">闪避</button>
+            <button type="button" data-control="attack" aria-label="攻击"><span id="attack-touch">⚔</span></button>
+          </div>
+        </div>
+        <div class="end-screen" id="end-screen" hidden>
+          <div><span class="section-mark"><i></i> 幽林远征</span><h2 id="end-title"></h2><p id="end-copy"></p><button class="primary" id="resume" type="button"></button></div>
+        </div>
+      </section>
+
+      <aside class="field-panel" id="field-panel">
+        <div class="panel-heading"><span class="section-mark"><i></i> 幽林地图</span><span id="panel-stage" class="stage-number">宝箱 0 / 8</span></div>
+        <canvas id="minimap" role="img" aria-label="点击区域传送。绿色箭头为角色，金线为路线，金色菱形为首领，绿色圆环为可攀爬高地，蓝色为河流，棕色为木桥"></canvas>
+        <div class="map-key"><span><i class="key-player"></i> 当前位置</span><span><i class="key-goal"></i> 首领</span><span><i class="key-rise"></i> 高地</span><span><i class="key-stream"></i> 河流</span><span><i class="key-bridge"></i> 木桥</span><span><i class="key-camp"></i> 修理营地</span></div>
+        <div class="objective">
+          <span class="portrait creature" id="enemy-portrait" aria-hidden="true"></span>
+          <div><span class="section-mark" id="objective-label">下一目标</span><h2 id="enemy-name">蜂王</h2><p id="objective-region">蜜露林</p></div>
+        </div>
+        <p class="objective-copy" id="enemy-copy">所有首领均可直接挑战。</p>
+        <p class="map-focus">点击地图区域即可传送</p>
+      </aside>
+    </div>
+
+    <div class="guide" id="keyboard-guide">
+      <div class="desktop-guide"><span><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> 移动</span><span><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> 转动视角</span><span>拖动鼠标转向</span><span>点击或 <kbd>J</kbd> 攻击</span><span><kbd>Shift</kbd> 闪避</span><span><kbd>E</kbd> 拾取</span><span><kbd>B</kbd> 背包</span><span><kbd>R</kbd> 恢复药</span><span><kbd>T</kbd> 体力药</span></div>
+      <span class="touch-guide">按住方向键移动 · 拖动画面转向</span>
+      <button type="button" id="reset">重置进度</button>
+    </div>
+
+    <section class="journey" aria-labelledby="journey-title">
+      <div class="journey-top"><div><span aria-hidden="true" class="trail-icon">◇</span><h2 id="journey-title">首领关卡</h2></div><span id="save-status">进度保存在浏览器</span></div>
+      <div class="journey-scroll"><ol id="roster" class="roster"></ol></div>
+    </section>
+  </main>
+
+  <dialog id="help-dialog" class="simple-dialog" aria-labelledby="help-title">
+    <form method="dialog">
+      <button class="close-button" aria-label="关闭" value="close">×</button>
+      <span class="section-mark"><i></i> 远征手册</span><h2 id="help-title">如何探索</h2>
+      <ul>
+        <li>用 WASD 移动。方向键短按微调视角，长按平滑转动。按 V 或点「全身视角」切换第一人称和背后跟随视角，准星始终在画面中央。</li>
+        <li>点击「鼠标视角」锁定鼠标后可自由环顾，按 Esc 退出。手机用屏幕方向键移动，拖动画面转头。</li>
+        <li>按 Z 切近战、按 X 切弓，按 F 切换普通箭、毒箭和火箭。点击画面或按 J、空格攻击。按 Shift 或 K 闪避。</li>
+        <li>按 1 释放裂风斩，按 2 释放震地波，按 3 释放大招星落。三个技能开局即可使用，图标会显示冷却。</li>
+        <li>按住 L 举盾，可减轻正面伤害。格挡会损耗盾牌耐久。开局装备木棍、粗枝短弓和木盾。</li>
+        <li>点击地图区域或下方首领图标传送，也可以沿金线步行前往首领领地。右上角箭头指向路线的下一个转弯，距离按可走路线计算。</li>
+        <li>雷达上方是角色正前方。金色菱形指向当前首领，红点代表本区小怪和随从。超过 16 米的目标以空心标记显示在外圈。靠近对手时镜头会自动拉开，仍可手动瞄准。</li>
+        <li>地上的装备会显示形状，靠近可看到名称，按 E 拾取。强于同栏已装备物品的装备会有金色标记。靠近宝箱按 E 开启。</li>
+        <li>各区之间可以步行穿行。沿土路走到木桥即可过河，走上绿色圆环标记的山坡即可攀爬。</li>
+        <li>全图共有 8 个宝箱，四位区域首领身旁各一个，另四个随机散布在野外。每箱一件装备。</li>
+        <li>靠近地上的蜜露菇按 E 采摘，按 R 或在背包食用，恢复生命。</li>
+        <li>首领和随从驻守各自的领地。留意地面技能预警，打败首领可拾取专属遗物，越深入后期区域，首领和装备越强。击败首领才计入关卡。小怪约 32 秒后在活动区刷新。击败蝎子王即可通关。</li>
+        <li>按 B 打开背包。近战、远程、药剂与食物、盾牌与饰品分区存放，共 25 格。箭袋最多装 36 支箭。</li>
+        <li>武器使用和装备受击后会磨损，耐久归零时装备失效。回到青色方块标出的营地，从背包修理装备。</li>
+        <li>按 R 使用恢复物品，按 T 使用体力药剂，移动速度加倍，持续 12 秒。毒性和火性武器命中后会让目标中毒或灼烧。</li>
+      </ul>
+      <button class="primary" value="close">回到森林</button>
+    </form>
+  </dialog>
+  <dialog class="bag-dialog" id="bag-dialog" aria-labelledby="bag-title">
+    <header class="bag-head">
+      <div><span class="section-mark"><i></i> 叶刃骑士</span><h2 id="bag-title">装备背包 <span id="bag-capacity"></span></h2></div>
+      <button class="close-button" id="bag-close" type="button" aria-label="关闭背包">×</button>
+    </header>
+    <div class="bag-summary"><p class="bag-stats" id="bag-stats"></p><button id="repair" class="secondary" type="button">修理装备</button></div>
+    <h3>已装备</h3><div class="equipped-list" id="equipped-list"></div>
+    <h3>背包物品</h3><div class="bag-grid" id="bag-grid"></div>
+    <p class="bag-note" id="bag-note" aria-live="polite"></p>
+  </dialog>
+  <dialog id="reset-dialog" class="simple-dialog" aria-labelledby="reset-title">
+    <form method="dialog">
+      <button class="close-button" aria-label="关闭" value="cancel">×</button>
+      <h2 id="reset-title">重新开始远征？</h2><p>确认后，将清空关卡进度和装备，从蜜露林重新开始。</p>
+      <div class="dialog-buttons"><button class="secondary" value="cancel" autofocus>取消</button><button class="primary" value="reset">重置进度</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

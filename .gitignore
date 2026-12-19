@@ -1,0 +1,10 @@
+# Only the game project belongs in this repository.
+/*
+!/.gitignore
+!/README.md
+!/insect-chronicle/
+
+.DS_Store
+/insect-chronicle/.openai/
+/insect-chronicle/release/
+/insect-chronicle/boss-combat.png
