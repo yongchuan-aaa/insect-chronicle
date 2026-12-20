@@ -89,18 +89,38 @@
       const points = face.points.map(point);
       return { ...face, points, z: points.reduce((sum,p) => sum + p.z, 0) / points.length };
     }).sort((a,b) => b.z-a.z);
-    if (sweep > .12 && (form==="sword" || form==="dagger" || form==="axe")) {
-      const last = swordPose(width,height,state,state.time - .033,form);
-      const oldest = swordPose(width,height,state,state.time - .065,form);
+    if (sweep > .10 && (form==="sword" || form==="dagger" || form==="axe")) {
+      const last = swordPose(width,height,state,state.time - .030,form);
+      const mid = swordPose(width,height,state,state.time - .058,form);
+      const oldest = swordPose(width,height,state,state.time - .090,form);
+      const tipY = form==="dagger" ? .86 : form==="axe" ? 1.24 : 1.43;
+      const baseY = form==="dagger" ? .36 : form==="axe" ? .62 : .48;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const ribbon = ctx.createLinearGradient(...project(point([0,tipY,0])),...oldest.project(oldest.point([0,tipY,0])));
+      ribbon.addColorStop(0,(element ?? "#eaf8ff") + "b8");
+      ribbon.addColorStop(.45,(element ?? "#9edaff") + "60");
+      ribbon.addColorStop(1,(element ?? "#9edaff") + "00");
       ctx.beginPath();
-      ctx.moveTo(...project(point([0,1.43,0])));
-      ctx.lineTo(...last.project(last.point([0,1.43,0])));
-      ctx.lineTo(...oldest.project(oldest.point([0,1.43,0])));
-      ctx.lineTo(...oldest.project(oldest.point([0,.73,0])));
-      ctx.lineTo(...last.project(last.point([0,.61,0])));
-      ctx.lineTo(...project(point([0,.48,0])));
-      ctx.fillStyle = (element ?? "#d3e8f3") + "36";
+      ctx.moveTo(...project(point([0,tipY,0])));
+      ctx.lineTo(...last.project(last.point([0,tipY,0])));
+      ctx.lineTo(...mid.project(mid.point([0,tipY,0])));
+      ctx.lineTo(...oldest.project(oldest.point([0,tipY,0])));
+      ctx.lineTo(...oldest.project(oldest.point([0,baseY+.26,0])));
+      ctx.lineTo(...mid.project(mid.point([0,baseY+.16,0])));
+      ctx.lineTo(...last.project(last.point([0,baseY+.08,0])));
+      ctx.lineTo(...project(point([0,baseY,0])));
+      ctx.closePath();
+      ctx.fillStyle = ribbon;
       ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(...project(point([0,tipY,0])));
+      ctx.lineTo(...last.project(last.point([0,tipY,0])));
+      ctx.lineTo(...mid.project(mid.point([0,tipY,0])));
+      ctx.strokeStyle = "#fffdf2cc";
+      ctx.lineWidth = Math.max(1.5, Math.min(4.2, height * .007));
+      ctx.stroke();
+      ctx.restore();
     }
     for (const face of projected) {
       const [a,b,c] = face.points;
@@ -136,12 +156,24 @@
       ctx.stroke();
     }
     if (element) {
-      ctx.lineWidth = 1.1;
-      ctx.strokeStyle = element + "bb";
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = element + "cc";
       ctx.beginPath();
       ctx.moveTo(...project(point([0,.10,.028])));
-      ctx.lineTo(...project(point([0,.90,.028])));
+      ctx.lineTo(...project(point([0,.95,.028])));
       ctx.stroke();
+      ctx.fillStyle = element;
+      for (let i=0;i<3;i++) {
+        const phase = (state.time * 1.4 + i * .33) % 1;
+        const [ex,ey] = project(point([Math.sin(state.time*5+i*2)*.045,.18+phase*.92,.04]));
+        ctx.globalAlpha = Math.sin(phase*Math.PI) * .85;
+        ctx.beginPath();
+        ctx.arc(ex,ey,1.4+phase*1.2,0,Math.PI*2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
   }
 
@@ -248,6 +280,21 @@
       ctx.closePath();
       ctx.fillStyle = "#e2eff1";
       ctx.fill();
+      if (draw > .55) {
+        const pulse = (draw - .55) / .45;
+        const r = (5 + pulse * 6) * (.85 + .15 * Math.sin(state.time * 24));
+        const tint = color ?? "#fff2c2";
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.strokeStyle = tint;
+        ctx.globalAlpha = pulse * .85;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(tip[0]-r,tip[1]); ctx.lineTo(tip[0]+r,tip[1]);
+        ctx.moveTo(tip[0],tip[1]-r); ctx.lineTo(tip[0],tip[1]+r);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
     if (draw > .04 || release > .04) {
       const rear = project(form.drawHand);
@@ -303,6 +350,23 @@
     ctx.strokeStyle="#b5a484";
     ctx.lineWidth=size*.022;
     ctx.stroke();
+    if (recoil > .08) {
+      ctx.save();
+      ctx.globalCompositeOperation="lighter";
+      ctx.globalAlpha=recoil;
+      for (let i=0;i<7;i++) {
+        const a=-2.1+i*.7;
+        const inner=size*(.22+(1-recoil)*.28);
+        const outer=inner+size*(.18+recoil*.26);
+        ctx.strokeStyle=i%2?"#ffe09c":"#fffbe6";
+        ctx.lineWidth=1.5+recoil*2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a)*inner,-size*.12+Math.sin(a)*inner);
+        ctx.lineTo(Math.cos(a)*outer,-size*.12+Math.sin(a)*outer);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     ctx.restore();
   }
 

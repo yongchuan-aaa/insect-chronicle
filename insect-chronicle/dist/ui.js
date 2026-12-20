@@ -83,6 +83,7 @@
     KeyW: "forward", KeyS: "back",
     KeyA: "strafeLeft", KeyD: "strafeRight",
     ArrowLeft: "lookLeft", ArrowRight: "lookRight", ArrowUp: "lookUp", ArrowDown: "lookDown",
+    KeyU: "lookLeft", KeyI: "lookRight",
     KeyQ: "lookLeft", KeyE: "pickup", KeyL: "block",
     Digit1: "skill1", Digit2: "skill2", Digit3: "skill3",
     Numpad1: "skill1", Numpad2: "skill2", Numpad3: "skill3",

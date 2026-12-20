@@ -115,12 +115,14 @@
   const angleDelta = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
   const countFor = index => !stages[index] ? 0 : stages[index].boss ? (stages[index].final ? 4 : 3) : index < 6 ? 3 : index < 9 ? 4 : 5;
   const guardNames = ["蜂卫","蚁卫","幼螳卫","蛛卫","毒尾蝎卫"];
+  const bossSight = e => e.final ? 18.5 : 16.5;
+  const bossRange = e => e.final ? 16.5 : 14.5;
   const moves = [
-    { lane: true, reach: 2.6, width: .57, windup: .70 },
-    { lane: false, reach: 1.85, windup: .74 },
-    { lane: true, reach: 2.5, width: .77, windup: .59 },
-    { lane: false, reach: 2.25, windup: .71 },
-    { lane: false, reach: 2.35, windup: .67 },
+    { lane: true, reach: 3.6, width: .64, windup: .70 },
+    { lane: false, reach: 2.55, windup: .74 },
+    { lane: true, reach: 3.6, width: .84, windup: .59 },
+    { lane: false, reach: 3.1, windup: .71 },
+    { lane: false, reach: 3.35, windup: .67 },
   ];
 
   const skills = [
@@ -287,7 +289,7 @@
       player: { x, y, angle, pitch: 0, turnRate: 0, tiltRate: 0, viewRatio: .55, viewHeight: 340 },
       time: 0, hp: Number.isFinite(snapshot.hp) ? Math.floor(snapshot.hp) : 0,
       slash: null, attackReady: 0, dodge: 0, dodgeReady: 0, direction: angle,
-      hurtUntil: 0, stride: 0, walking: 0, recoil: 0, corpses: [], impacts: [], projectiles: [], bolts: [], hazards: [], slowUntil: 0, immuneUntil: 0,
+      hurtUntil: 0, stride: 0, walking: 0, recoil: 0, shake: 0, corpses: [], impacts: [], projectiles: [], bolts: [], hazards: [], slowUntil: 0, immuneUntil: 0,
       climbing: false, boostUntil: Number.isFinite(snapshot.boostRemaining) ? Math.max(0, Math.min(equipment.stimulant.duration, snapshot.boostRemaining)) : 0,
       dead: false, events: [], guarding:false, shieldRaise:0, blockUntil:0,
       skillReady:playerSkills.map((skill,i)=>{
@@ -443,7 +445,7 @@
     if (!arrival) return false;
     const [x,y,angle] = arrival;
     Object.assign(game.player,{x,y,angle,pitch:0,turnRate:0,tiltRate:0});
-    Object.assign(game,{walking:0,climbing:false,dodge:0,slash:null,recoil:0,framing:null,guarding:false,shieldRaise:0});
+    Object.assign(game,{walking:0,climbing:false,dodge:0,slash:null,recoil:0,shake:0,framing:null,guarding:false,shieldRaise:0});
     game.projectiles.length = game.bolts.length = game.hazards.length = game.skillEffects.length = 0;
     for (const enemy of game.enemies) {
       enemy.attack = null;
@@ -597,6 +599,7 @@
     if (slow && !blocked) game.slowUntil = time + 1.45;
     if (airborne) game.immuneUntil = time + .27;
     game.recoil = blocked ? .38 : 1;
+    game.shake = Math.max(game.shake || 0, blocked ? .24 : Math.min(.72, .32 + strength / 120));
     const knockback=blocked ? .04 : .12;
     world.move(player,Math.cos(angle)*knockback,Math.sin(angle)*knockback,cleared);
     game.events.push({type:blocked ? "block" : "hit",amount});
@@ -632,8 +635,9 @@
     for (let i = 0; i < skill.count; i++) {
       const angle = attack.angle + (i-(skill.count-1)/2) * .138 + (enemy.final && skill.count % 2 === 0 ? .069 : 0);
       game.bolts.push({x:enemy.x,y:enemy.y,z,slope, angle, speed:skill.speed,
-        color:skill.color, slow:skill.slow, lifetime:2.05, damage:Math.max(4,enemy.atk * (enemy.boss ? .83 : .69))});
+        color:skill.color, slow:skill.slow, boss:Boolean(enemy.boss), lifetime:enemy.boss ? 3.2 : 2.05, damage:Math.max(4,enemy.atk * (enemy.boss ? .83 : .69))});
     }
+    game.shake = Math.max(game.shake || 0, .28);
     game.events.push({type:"cast"});
   }
 
@@ -673,10 +677,10 @@
         mark(player.x+dx*offset,player.y+dy*offset,.68+i*.28,{reach:.86});
       }
     } else if (region === 1) {
-      for (let i=0;i<3;i++) mark(enemy.x,enemy.y,.77+i*.32,{inner:i*2.05,reach:(i+1)*2.15});
+      for (let i=0;i<3;i++) mark(enemy.x,enemy.y,.77+i*.32,{inner:i*2.4,reach:(i+1)*2.55});
     } else if (region === 2) {
-      mark(enemy.x,enemy.y,.66,{lane:true,angle,travel:7.2,width:.74});
-      mark(player.x+dy*3.1,player.y-dx*3.1,1.08,{lane:true,angle:angle+Math.PI/2,travel:6.2,width:.83});
+      mark(enemy.x,enemy.y,.66,{lane:true,angle,travel:9.2,width:.78});
+      mark(player.x+dy*3.1,player.y-dx*3.1,1.08,{lane:true,angle:angle+Math.PI/2,travel:8.0,width:.86});
     } else if (region === 3) {
       for (const offset of [0,-1.7,1.7]) {
         mark(player.x-dy*offset,player.y+dx*offset,.73+Math.abs(offset)*.15,{reach:1.10,linger:2.6,slow:true});
@@ -692,6 +696,7 @@
     enemy.attack = {name,color,signature:true,ranged:true,x:enemy.x,y:enemy.y,angle,windup,burst,impact:burst,end:burst+.26};
     enemy.facing = angle;
     enemy.nextSpecial = time+(enemy.final && enemy.hp <= enemy.maxHp/2 ? 2.65 : 5.1-region*.42);
+    game.shake = Math.max(game.shake || 0, .28);
     game.events.push({type:"cast"});
   }
 
@@ -721,14 +726,14 @@
     const insideZone = world.inside(enemy.zone,player.x,player.y);
     if (!insideZone && enemy.attack) enemy.attack = null;
     if (!enemy.engaged) {
-      if (!insideZone || d > (enemy.boss ? 9.4 : 6.8) || !world.sight(enemy.x, enemy.y, player.x, player.y, cleared)) {
+      if (!insideZone || d > (enemy.boss ? bossSight(enemy) : 6.8) || !world.sight(enemy.x, enemy.y, player.x, player.y, cleared)) {
         patrol(game,enemy,dt);
         return;
       }
       enemy.engaged = true;
-      enemy.ready = time + .30 + enemy.member * .16;
-      enemy.nextShot = time + .45 + enemy.member * .28;
-      enemy.nextSpecial = time + 1.4;
+      enemy.ready = time + (enemy.boss ? .42 : .30) + enemy.member * .16;
+      enemy.nextShot = time + (enemy.boss ? .82 : .45) + enemy.member * .28;
+      enemy.nextSpecial = time + 1.55;
     }
     const active = enemy.attack;
     if (active) {
@@ -755,14 +760,14 @@
     }
     if (time < enemy.ready || time < enemy.hurtUntil) return;
     const home = { x: enemy.homeX, y: enemy.homeY };
-    const retreat = !insideZone || d > (enemy.boss ? 11 : 9.1) ||
-      distance(enemy, home) > (enemy.boss ? 12 : enemy.minion ? 9 : 5.8);
-    const seen = d < 8.4 && world.sight(enemy.x, enemy.y, player.x, player.y, cleared);
+    const retreat = !insideZone || d > (enemy.boss ? 21 : 9.1) ||
+      distance(enemy, home) > (enemy.boss ? 19.5 : enemy.minion ? 9 : 5.8);
+    const seen = d < (enemy.boss ? bossSight(enemy) : 8.4) && world.sight(enemy.x, enemy.y, player.x, player.y, cleared);
     if (!retreat && seen && enemy.boss && time >= enemy.nextSpecial) {
       bossSignature(game,enemy,angleTo(enemy,player));
       return;
     }
-    if (!retreat && seen && d > 1.5 && d < 7.6 && time >= enemy.nextShot &&
+    if (!retreat && seen && d > 1.5 && d < (enemy.boss ? bossRange(enemy) : 7.6) && time >= enemy.nextShot &&
         !game.enemies.some(other => other !== enemy && other.attack?.ranged && !other.attack.resolved && Math.abs(other.attack.impact-time-enemy.skill.windup) < .24)) {
       const angle = angleTo(enemy, player);
       const burst = time + enemy.skill.windup;
@@ -776,9 +781,9 @@
     const special = enemy.cycle % (rage ? 2 : 3) === 1;
     const stageMove = enemy.boss && special ? moves[enemy.zone.biome] : null;
     const dash = special && [3,6,7,8].includes(enemy.sprite) || rage && !special;
-    const shape = stageMove || (dash ? { lane: true, reach: 2.4, width: rage ? .68 : .41, windup: rage ? .48 : .69 } : { lane: false, reach: enemy.final ? 1.85 : enemy.boss ? 1.42 : .98, windup: .44 + enemy.member * .028 });
+    const shape = stageMove || (dash ? { lane: true, reach: 2.4, width: rage ? .68 : .41, windup: rage ? .48 : .69 } : { lane: false, reach: enemy.final ? 2.45 : enemy.boss ? 1.92 : .98, windup: .44 + enemy.member * .028 });
     const angle = angleTo(enemy, player);
-    if (!retreat && seen && d <= (shape.lane ? 2.15 : stageMove ? 1.62 : enemy.boss ? contactDistance(enemy)+.13 : .86)) {
+    if (!retreat && seen && d <= (shape.lane ? (enemy.boss ? 3.25 : 2.15) : stageMove ? (enemy.final ? 2.85 : 2.35) : enemy.boss ? contactDistance(enemy)+.68 : .86)) {
       if (game.enemies.some(other => other !== enemy && other.attack && Math.abs(other.attack.burst - (time + shape.windup)) < .25)) {
         enemy.ready = time + .17;
         return;
@@ -818,6 +823,7 @@
     enemy.hitStrength = ranged ? .58 : 1;
     enemy.engaged = true;
     if (!ranged) game.recoil = .46;
+    game.shake = Math.max(game.shake || 0, enemy.hp === 0 ? (enemy.boss ? .95 : .42) : skill !== undefined ? .52 : ranged ? .14 : .28);
     game.impacts.push({x:enemy.x,y:enemy.y,z:(enemyHeight(enemy,time)+flightHeight(enemy,time))*.5,
       start:time,amount,element,angle,ranged,skill,alternate:game.slash?.alternate,lethal:enemy.hp===0});
     world.move(enemy, Math.cos(angle) * .14, Math.sin(angle) * .14, game.cleared, .23);
@@ -944,6 +950,7 @@
       hitEnemy(game,enemy,amount,heading,index===0,undefined,index);
       if (index===1 && enemy.hp) world.move(enemy,Math.cos(heading)*.46,Math.sin(heading)*.46,game.cleared,.23);
     }
+    game.shake = Math.max(game.shake || 0, index === 2 ? .72 : index === 1 ? .56 : .36);
     game.events.push({type:"skill",name:skill.name});
   }
 
@@ -1051,6 +1058,7 @@
     if (game.hp === 0) return;
     const {time} = game;
     game.recoil = Math.max(0, game.recoil - dt * 3.7);
+    game.shake = Math.max(0, (game.shake || 0) - dt * 2.8);
     const forward = input.forward || 0, side = input.side || 0;
     const direction = player.angle + Math.atan2(side, forward);
     if (input.dash && time >= game.dodgeReady) {
@@ -1112,7 +1120,7 @@
       if (game.dead) break;
       if (enemy.effects) updateEffects(game, enemy);
       if (enemy.hp > 0 && (enemy.engaged ||
-          Math.abs(enemy.x-player.x)<22 && Math.abs(enemy.y-player.y)<22)) updateEnemy(game,enemy,dt);
+          Math.abs(enemy.x-player.x)<(enemy.boss?28:22) && Math.abs(enemy.y-player.y)<(enemy.boss?28:22))) updateEnemy(game,enemy,dt);
     }
     if (!game.dead) updateRespawns(game);
     advanceEffects(game);
@@ -1131,7 +1139,7 @@
   }
 
   const Game = { stages, playerSkills, meleeForm, camera, turnMultiplier, distance, angleTo, angleDelta, create, step, countFor, snapshot, stats, advanceEffects, target, isBow, aimRay, attackMotion, corpseMotion,
-    currentWeapon,effectiveGear,selectWeapon,repairGear,completed,travel,bossTarget,signatures,skills,
+    currentWeapon,effectiveGear,selectWeapon,repairGear,completed,travel,bossTarget,bossSight,bossRange,signatures,skills,
     nearbyChest,nearbyMushroom,harvest,openChest,dropLoot,enemyScale,flightHeight };
   if (typeof module !== "undefined") module.exports = Game;
   else window.InsectGame = Game;

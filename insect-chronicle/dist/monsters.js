@@ -544,9 +544,11 @@
         const n=norm(cross(v,q));
         const diffuse = Math.max(0,.42*n[0]+.34*n[1]-.85*n[2]);
         const rim = 1-Math.abs(n[0]*viewX+n[1]*viewY);
-        const light = .29+.64*diffuse+.19*rim*rim+cast*.13+recoil*.82;
+        const rageGlow = actor.final && actor.hp <= actor.maxHp/2 && !collapse ? (.12 + .08*Math.sin(time*11)) : 0;
+        const chargePulse = !collapse && stage && time < stage.burst ? cast*cast*(.18+.09*Math.sin(time*26)) : 0;
+        const light = .29+.64*diffuse+.24*rim*rim+cast*.15+recoil*.92+rageGlow+chargePulse;
         const spec = Math.max(0,n[0]*half[0]+n[1]*half[1]+n[2]*half[2]);
-        const gleam = spec**12 * (part.customMesh || part.paint==="gold" ? .93 : .43);
+        const gleam = spec**10 * (part.customMesh || part.paint==="gold" ? .98 : actor.boss ? .62 : .43);
         const shade=Math.min(15,Math.round((light+gleam)*15));
         const d=p.reduce((sum,v)=>sum+v.d,0)/p.length;
         tiles.push({p,d,color:shades[part.paint][shade],alpha:part.alpha*(collapse?.opacity ?? 1)*Math.max(.54,1-options.distance*.023)});
