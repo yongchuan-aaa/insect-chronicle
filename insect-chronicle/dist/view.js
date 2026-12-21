@@ -941,6 +941,32 @@
 
     function battleSignals() {
       ctx.save();
+      const bossActive = game.enemies.some(e => e.boss && e.engaged);
+      if (bossActive) {
+        const vig = ctx.createRadialGradient(w/2,h/2,Math.min(w,h)*.34,w/2,h/2,Math.max(w,h)*.72);
+        vig.addColorStop(0,"rgba(8,10,8,0)");
+        vig.addColorStop(1,"rgba(8,10,8,.28)");
+        ctx.fillStyle = vig;
+        ctx.fillRect(0,0,w,h);
+      }
+      if (game.dodge > game.time) {
+        const left = clamp((game.dodge - game.time) / .25, 0, 1);
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.strokeStyle = "#dff7ff";
+        ctx.globalAlpha = left * .42;
+        ctx.lineWidth = 1.6;
+        for (let i = 0; i < 14; i++) {
+          const a = (i / 14) * Math.PI * 2 + .22;
+          const r0 = Math.min(w,h) * (.32 + (1 - left) * .12);
+          const r1 = Math.max(w,h) * .68;
+          ctx.beginPath();
+          ctx.moveTo(w/2 + Math.cos(a) * r0, h/2 + Math.sin(a) * r0 * .78);
+          ctx.lineTo(w/2 + Math.cos(a) * r1, h/2 + Math.sin(a) * r1 * .78);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
       if (game.blockUntil>game.time) {
         const left=(game.blockUntil-game.time)/.28;
         const rad=h*(.145+.06*(1-left));
@@ -963,6 +989,14 @@
           ctx.stroke();
         }
         ctx.globalCompositeOperation="source-over";
+        ctx.font="700 13px system-ui";
+        ctx.textAlign="center";
+        ctx.strokeStyle="#241a0ce8";
+        ctx.lineWidth=3;
+        const ty=h/2-rad-10-(1-left)*10;
+        ctx.strokeText("格挡",w/2,ty);
+        ctx.fillStyle="#ffe7a8";
+        ctx.fillText("格挡",w/2,ty);
         ctx.globalAlpha=1;
       }
       if (game.hp>0 && game.hp/game.maxHp<.30) {
@@ -1327,6 +1361,46 @@
       }
     }
 
+    function combatLights() {
+      ctx.save();
+      ctx.globalCompositeOperation="lighter";
+      const pool = (x,y,color,size,alpha) => {
+        const p=onGround(x,y,.03);
+        if (!visibleAt(p) || p.d>22) return;
+        const rx=clamp(p.scale*size,10,w*.42);
+        const ry=rx*clamp(eye/p.d,.15,.46);
+        ctx.save();
+        ctx.translate(p.x,p.y);
+        ctx.scale(1,ry/rx);
+        ctx.globalAlpha=alpha;
+        const g=ctx.createRadialGradient(0,0,0,0,0,rx);
+        g.addColorStop(0,color+"cc");
+        g.addColorStop(.45,color+"44");
+        g.addColorStop(1,color+"00");
+        ctx.fillStyle=g;
+        ctx.fillRect(-rx,-rx,rx*2,rx*2);
+        ctx.restore();
+      };
+      for (const e of game.enemies) {
+        if (e.attack && e.boss) pool(e.x,e.y,e.attack.color??e.skill.color,enemyScale(e)*1.45,.34);
+      }
+      for (const b of game.bolts) {
+        if (b.boss) pool(b.x,b.y,b.color,.75,.28);
+      }
+      for (const fx of game.skillEffects) {
+        const age=game.time-fx.start;
+        if (age<.75) pool(fx.x,fx.y,fx.color,fx.range*.52,.32*(1-age/.75));
+      }
+      for (const hit of game.impacts) {
+        const age=game.time-hit.start;
+        if (age<.22) {
+          const c=window.InsectGame.playerSkills[hit.skill]?.color ?? equipment.elements[hit.element]?.color ?? "#ffe09e";
+          pool(hit.x,hit.y,c,hit.lethal?1.35:.82,.38*(1-age/.22));
+        }
+      }
+      ctx.restore();
+    }
+
     const sporeColors = ["#e8d878","#86f2c7","#c4f08c","#d2b3ff","#ff9c63"];
     function spores() {
       ctx.save();
@@ -1380,6 +1454,7 @@
         }
       }
       sigils();
+      combatLights();
       playerSkillEffects();
       eruptions();
       finishBurst();

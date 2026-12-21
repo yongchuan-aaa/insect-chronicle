@@ -342,6 +342,18 @@
     ctx.fillStyle=wood?"#33291e":"#263842";
     ctx.fillRect(-size,-size*.29,2*size,size*.09);
     ctx.fillRect(-size,size*.31,2*size,size*.085);
+    const sheen=ctx.createLinearGradient(-size*.6,-size*.7,size*.5,size*.6);
+    sheen.addColorStop(0,"rgba(255,250,228,0)");
+    sheen.addColorStop(.45,"rgba(255,250,228,"+(wood?".08":".18")+")");
+    sheen.addColorStop(.55,"rgba(255,250,228,0)");
+    ctx.fillStyle=sheen;
+    ctx.fillRect(-size,-size,2*size,2*size);
+    for (const [rx,ry] of [[-.42,-.52],[.42,-.52],[-.45,.04],[.45,.04],[-.26,.44],[.26,.44]]) {
+      ctx.fillStyle=wood?"#b89a6a":"#cfdce2";
+      ctx.beginPath();
+      ctx.arc(rx*size,ry*size,size*.026,0,Math.PI*2);
+      ctx.fill();
+    }
     ctx.restore();
     ctx.beginPath();
     ctx.ellipse(0,-size*.12,size*.16,size*.18,0,0,Math.PI*2);
@@ -350,6 +362,12 @@
     ctx.strokeStyle="#b5a484";
     ctx.lineWidth=size*.022;
     ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0,-size*.22);
+    ctx.quadraticCurveTo(size*.09,-size*.12,0,-size*.02);
+    ctx.quadraticCurveTo(-size*.09,-size*.12,0,-size*.22);
+    ctx.fillStyle=recoil>.16?"#fff8d6":"#9ac964";
+    ctx.fill();
     if (recoil > .08) {
       ctx.save();
       ctx.globalCompositeOperation="lighter";
