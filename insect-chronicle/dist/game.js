@@ -28,13 +28,28 @@
     },
     pose(game, height, ratio) {
       const {player} = game;
+      const dx = Math.cos(player.angle), dy = Math.sin(player.angle);
+      if (game.frontView && game.thirdPerson) {
+        let front = 0;
+        for (let step=1; step<=20; step++) {
+          const d = step * .1;
+          if (!world.free(player.x+dx*d,player.y+dy*d,.13,game.cleared)) break;
+          front = d;
+        }
+        const x = player.x + dx*front, y = player.y + dy*front;
+        const base = world.elevation(player.x,player.y);
+        const eye = Math.max(world.elevation(x,y)+.22, base + .78);
+        const horizon = Math.round(height * .47);
+        const slope = (horizon/height-.5)*ratio*2*this.fov;
+        return {x,y,angle:angleDelta(player.angle+Math.PI,0),eye,back:front,slope,horizon,
+          fov:this.fov*.82,aimHeight:eye+slope*front,combat:0};
+      }
       const frame = game.framing;
       const mix = frame?.blend || 0;
       const natural = game.thirdPerson ? Math.min(7,Math.max(2.8,2.35/ratio)) : 0;
       const needed = mix ? frame.depth*Math.max(1,Math.min(1.6,.53/ratio)) - frame.range : 0;
       const boom = natural + Math.max(0,needed-natural)*mix;
       let back = 0;
-      const dx = Math.cos(player.angle), dy = Math.sin(player.angle);
       // Stop before the camera would cross a corner. Use a wider lens
       // for any portion of the pullback blocked by the wall.
       for (let step=1; step<=Math.ceil(boom*10); step++) {
@@ -115,8 +130,8 @@
   const angleDelta = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
   const countFor = index => !stages[index] ? 0 : stages[index].boss ? (stages[index].final ? 4 : 3) : index < 6 ? 3 : index < 9 ? 4 : 5;
   const guardNames = ["蜂卫","蚁卫","幼螳卫","蛛卫","毒尾蝎卫"];
-  const bossSight = e => e.final ? 18.5 : 16.5;
-  const bossRange = e => e.final ? 16.5 : 14.5;
+  const bossSight = e => e.final ? 23 : 21;
+  const bossRange = e => e.final ? 20.5 : 18.5;
   const moves = [
     { lane: true, reach: 3.6, width: .64, windup: .70 },
     { lane: false, reach: 2.55, windup: .74 },
@@ -144,6 +159,174 @@
       detail:"以自身为中心召下落星，对附近敌人造成高额伤害"},
   ];
   const respawnDelay=32;
+  const startingCoins = 100000;
+  const raidTarget = 100000;
+  const raidDuration = 480;
+  const fogStep = 2;
+  const fogWidth = Math.ceil(world.width / fogStep);
+  const fogHeight = Math.ceil(world.height / fogStep);
+
+  function isInLobby(game) {
+    return distance(game.player, world.lobby) <= world.lobby.radius;
+  }
+
+  function revealFog(game, x, y, radius = 13) {
+    const cx = x / fogStep, cy = y / fogStep, r = radius / fogStep;
+    const r2 = r * r;
+    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(fogWidth - 1, Math.ceil(cx + r));
+    const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(fogHeight - 1, Math.ceil(cy + r));
+    let changed = false;
+    for (let fy = y0; fy <= y1; fy++) {
+      const dy = fy - cy;
+      for (let fx = x0; fx <= x1; fx++) {
+        const dx = fx - cx;
+        if (dx * dx + dy * dy <= r2) {
+          const idx = fy * fogWidth + fx;
+          if (!game.fog[idx]) {
+            game.fog[idx] = 1;
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) game.fogVersion = (game.fogVersion || 0) + 1;
+    return changed;
+  }
+
+  function isExplored(game, x, y) {
+    const fx = Math.max(0, Math.min(fogWidth - 1, Math.floor(x / fogStep)));
+    const fy = Math.max(0, Math.min(fogHeight - 1, Math.floor(y / fogStep)));
+    return Boolean(game.fog?.[fy * fogWidth + fx]);
+  }
+
+  function encodeFog(fog) {
+    let hex = "";
+    for (let i = 0; i < fog.length; i += 4) {
+      const nib = (fog[i] ? 1 : 0) | (fog[i+1] ? 2 : 0) | (fog[i+2] ? 4 : 0) | (fog[i+3] ? 8 : 0);
+      hex += nib.toString(16);
+    }
+    return hex;
+  }
+
+  function decodeFog(hex) {
+    const fog = new Uint8Array(fogWidth * fogHeight);
+    if (typeof hex !== "string") return fog;
+    for (let i = 0; i < hex.length && i * 4 < fog.length; i++) {
+      const nib = parseInt(hex[i], 16) || 0;
+      for (let b = 0; b < 4 && i * 4 + b < fog.length; b++) {
+        if (nib & (1 << b)) fog[i * 4 + b] = 1;
+      }
+    }
+    return fog;
+  }
+
+  function totalTreasureValue(game) {
+    return equipment.heldTreasureValue(game) + (game.soldValue || 0);
+  }
+
+  function checkRaidGoal(game) {
+    if (game.raidWon || game.raidFailed || game.dead) return false;
+    const total = totalTreasureValue(game);
+    if (total >= game.raidTarget && game.raidRemaining > 0) {
+      game.raidWon = true;
+      game.events.push({ type: "raidVictory", total });
+      return true;
+    }
+    return false;
+  }
+
+  function canBuy(game) {
+    return isInLobby(game) && !game.dead && !game.raidFailed;
+  }
+
+  function canSell(game) {
+    return isInLobby(game) && !game.dead && !game.raidFailed;
+  }
+
+  function buyShopItem(game, shopId) {
+    if (!isInLobby(game)) return { ok: false, reason: "not_in_lobby" };
+    if (game.dead || game.raidFailed) return { ok: false, reason: "ended" };
+    const entry = equipment.shopById[shopId];
+    if (!entry) return { ok: false, reason: "missing" };
+    if (game.coins < entry.price) return { ok: false, reason: "no_coins" };
+    if (entry.kind === "ammo") {
+      const space = equipment.quiver - game.arrows;
+      if (space <= 0) return { ok: false, reason: "quiver_full" };
+      const added = Math.min(space, entry.amount);
+      game.coins -= entry.price;
+      game.arrows += added;
+      if (entry.element) {
+        game.stock ??= equipment.restoreAmmo(game.arrows);
+        game.stock[entry.element] = (game.stock[entry.element] || 0) + added;
+      }
+      equipment.selectArrow(game);
+      return { ok: true, id: shopId, item: equipment.item(shopId), added };
+    }
+    const instanceId = entry.consumable ? `${shopId}#${++game.buySeq}` : shopId;
+    if (!entry.consumable && (game.bag.includes(instanceId) || Object.values(game.equipped).includes(instanceId))) {
+      return { ok: false, reason: "owned" };
+    }
+    const data = equipment.item(instanceId);
+    if (!equipment.hasRoom(game, data)) return { ok: false, reason: "bag_full", section: equipment.section(data).label };
+    game.coins -= entry.price;
+    game.bag.push(instanceId);
+    if (data.slot) {
+      equipment.equip(game, instanceId);
+      if (data.slot === "weapon" || data.slot === "ranged") selectWeapon(game, data.slot);
+      stats(game);
+    }
+    return { ok: true, id: instanceId, item: data };
+  }
+
+  function sellTreasure(game, id) {
+    if (!canSell(game)) return { ok: false, reason: "not_in_lobby" };
+    const index = game.bag.indexOf(id);
+    if (index < 0) return { ok: false, reason: "missing" };
+    const data = equipment.item(id);
+    if (!equipment.isTreasure(data)) return { ok: false, reason: "not_treasure" };
+    game.bag.splice(index, 1);
+    game.coins += data.value;
+    game.soldValue += data.value;
+    checkRaidGoal(game);
+    return { ok: true, item: data, earned: data.value };
+  }
+
+  function sellAllTreasures(game) {
+    if (!canSell(game)) return { ok: false, reason: "not_in_lobby", count: 0, earned: 0 };
+    let count = 0, earned = 0;
+    const kept = [];
+    for (const id of game.bag) {
+      const data = equipment.item(id);
+      if (equipment.isTreasure(data)) {
+        count++;
+        earned += data.value;
+      } else {
+        kept.push(id);
+      }
+    }
+    if (!count) return { ok: false, reason: "none", count: 0, earned: 0 };
+    game.bag = kept;
+    game.coins += earned;
+    game.soldValue += earned;
+    checkRaidGoal(game);
+    return { ok: true, count, earned };
+  }
+
+  function returnToLobby(game) {
+    if (game.dead || !game.hp) return false;
+    const [x, y, angle] = world.regions[0].entry;
+    Object.assign(game.player, { x, y, angle, pitch: 0, turnRate: 0, tiltRate: 0 });
+    Object.assign(game, { walking: 0, climbing: false, dodge: 0, slash: null, recoil: 0, shake: 0, framing: null, guarding: false, shieldRaise: 0, frontView: false });
+    game.projectiles.length = game.bolts.length = game.hazards.length = game.skillEffects.length = 0;
+    for (const enemy of game.enemies) {
+      enemy.attack = null;
+      enemy.engaged = false;
+      enemy.nav = null;
+      enemy.navUntil = 0;
+    }
+    revealFog(game, x, y, 13);
+    return true;
+  }
 
   function stats(game, recover = false) {
     const bonus = key => effectiveGear(game,key)?.amount ?? 0;
@@ -241,7 +424,7 @@
 
   function create(source = 0) {
     const snapshot = Number.isInteger(source) ? { cleared: source } : source || {};
-    const legacy = snapshot.mode !== "open";
+    const legacy = snapshot.mode !== "open" && snapshot.mode !== "raid";
     const prior = Number.isInteger(snapshot.cleared) ? Math.min(stages.length, Math.max(0, snapshot.cleared)) : 0;
     const saved = new Set(Array.isArray(snapshot.defeated) ? snapshot.defeated : []);
     const defeated = new Set();
@@ -282,10 +465,21 @@
       activeWeapon: wasUsingBow && items.equipped.ranged ? "ranged" : "weapon",
       seed: Number.isInteger(snapshot.seed) ? snapshot.seed >>> 0 : Math.floor(Math.random() * 4294967296),
       arrows: Number.isInteger(snapshot.arrows) ? Math.min(equipment.quiver, Math.max(0, snapshot.arrows)) : 12,
-      opened: !legacy && Array.isArray(snapshot.opened) ? [...new Set(snapshot.opened.filter(id => Number.isInteger(id) && id >= 0 && id < 8))] : [],
+      opened: !legacy && Array.isArray(snapshot.opened) ? [...new Set(snapshot.opened.filter(id => Number.isInteger(id) && id >= 0 && id < 9))] : [],
       arrowType:snapshot.arrowType,
       harvested: new Set(Array.isArray(snapshot.harvested) ? snapshot.harvested.filter(id => equipment.item(id)?.kind === "food") : []),
       condition: equipment.restoreCondition(snapshot.condition),
+      coins: Number.isFinite(snapshot.coins) ? Math.max(0, Math.floor(snapshot.coins)) : startingCoins,
+      soldValue: Number.isFinite(snapshot.soldValue) ? Math.max(0, Math.floor(snapshot.soldValue)) : 0,
+      leftLobby: Boolean(snapshot.leftLobby),
+      raidDuration,
+      raidTarget,
+      raidRemaining: Number.isFinite(snapshot.raidRemaining) ? Math.max(0, Math.min(raidDuration, snapshot.raidRemaining)) : raidDuration,
+      raidWon: Boolean(snapshot.raidWon),
+      raidFailed: Boolean(snapshot.raidFailed),
+      buySeq: Number.isInteger(snapshot.buySeq) ? snapshot.buySeq : 0,
+      fog: decodeFog(snapshot.fog),
+      fogVersion: 1,
       player: { x, y, angle, pitch: 0, turnRate: 0, tiltRate: 0, viewRatio: .55, viewHeight: 340 },
       time: 0, hp: Number.isFinite(snapshot.hp) ? Math.floor(snapshot.hp) : 0,
       slash: null, attackReady: 0, dodge: 0, dodgeReady: 0, direction: angle,
@@ -327,14 +521,17 @@
       if (existing) Object.assign(existing, lootPosition(game, {x, y}, existing));
       else addLoot(game, id, {x, y});
     }
+    revealFog(game, game.player.x, game.player.y, 13);
     return game;
   }
 
   function snapshot(game) {
     const {x,y,angle,pitch} = game.player;
-    return { mode:"open",rules:2,pose:{x,y,angle,pitch},camp:world.districtAt(x,y).biome,
+    return { mode:"raid",rules:2,pose:{x,y,angle,pitch},camp:world.districtAt(x,y).biome,
       wounds:Object.fromEntries(game.enemies.filter(e=>e.hp<e.maxHp).map(e=>[e.id,e.hp])),
       mapVersion:world.mapVersion,thirdPerson:game.thirdPerson,hp:game.hp,cleared:game.cleared,seed:game.seed,arrows:game.arrows,
+      coins:game.coins,soldValue:game.soldValue,leftLobby:game.leftLobby,raidRemaining:game.raidRemaining,
+      raidWon:game.raidWon,raidFailed:game.raidFailed,buySeq:game.buySeq,fog:encodeFog(game.fog),
       boostRemaining: game.hp > 0 ? Math.max(0, game.boostUntil - game.time) : 0,
       respawns:Object.fromEntries([...game.respawns].map(([id,time])=>[id,Math.max(0,time-game.time)])),
       skillRemaining:game.skillReady.map(ready=>Math.max(0,ready-game.time)),
@@ -401,7 +598,7 @@
     const angle = angleTo(chest, game.player);
     const x = chest.x + .66 * Math.cos(angle), y = chest.y + .66 * Math.sin(angle);
     const origin = world.free(x, y, .2, game.cleared) ? {x, y} : chest;
-    return addLoot(game, `hoard-${chest.id}-${chest.stage}`, origin);
+    return addLoot(game, equipment.chestTreasureId(chest, game.seed), origin);
   }
 
   function isBow(game) {
@@ -634,8 +831,8 @@
     const slope = (world.elevation(game.player.x, game.player.y) + .51 - z) / Math.max(1, distance(enemy, game.player));
     for (let i = 0; i < skill.count; i++) {
       const angle = attack.angle + (i-(skill.count-1)/2) * .138 + (enemy.final && skill.count % 2 === 0 ? .069 : 0);
-      game.bolts.push({x:enemy.x,y:enemy.y,z,slope, angle, speed:skill.speed,
-        color:skill.color, slow:skill.slow, boss:Boolean(enemy.boss), lifetime:enemy.boss ? 3.2 : 2.05, damage:Math.max(4,enemy.atk * (enemy.boss ? .83 : .69))});
+      game.bolts.push({x:enemy.x,y:enemy.y,z,slope, angle, speed:enemy.boss ? skill.speed * 1.18 : skill.speed,
+        color:skill.color, slow:skill.slow, boss:Boolean(enemy.boss), lifetime:enemy.boss ? 3.8 : 2.05, damage:Math.max(4,enemy.atk * (enemy.boss ? .83 : .69))});
     }
     game.shake = Math.max(game.shake || 0, .28);
     game.events.push({type:"cast"});
@@ -666,7 +863,7 @@
     const [name,color] = signatures[region];
     const dx = Math.cos(angle), dy = Math.sin(angle);
     const mark = (x,y,delay,shape) => {
-      if (!world.inside(enemy.zone,x,y) || !world.free(x,y,0,cleared)) return;
+      if (!world.free(x,y,0,cleared)) return;
       const impact = time+delay;
       game.hazards.push({x,y,name,color,source:enemy.id,zone:enemy.zone,impact,burst:impact,
         end:impact+(shape.linger ?? .34),damage:enemy.atk*.72,heading:angle,...shape});
@@ -702,8 +899,7 @@
 
   function updateHazards(game) {
     for (const hazard of game.hazards) {
-      if (game.time < hazard.impact || game.time >= hazard.end || hazard.hit ||
-          !world.inside(hazard.zone,game.player.x,game.player.y)) continue;
+      if (game.time < hazard.impact || game.time >= hazard.end || hazard.hit) continue;
       const dx = game.player.x-hazard.x, dy = game.player.y-hazard.y;
       const radius = Math.hypot(dx,dy);
       const along = dx*Math.cos(hazard.angle)+dy*Math.sin(hazard.angle);
@@ -723,10 +919,10 @@
   function updateEnemy(game, enemy, dt) {
     const {player, time, cleared} = game;
     const d = distance(player, enemy);
-    const insideZone = world.inside(enemy.zone,player.x,player.y);
-    if (!insideZone && enemy.attack) enemy.attack = null;
+    const inTerritory = world.inside(enemy.zone,player.x,player.y) || (enemy.boss && d <= bossSight(enemy));
+    if (!inTerritory && enemy.attack) enemy.attack = null;
     if (!enemy.engaged) {
-      if (!insideZone || d > (enemy.boss ? bossSight(enemy) : 6.8) || !world.sight(enemy.x, enemy.y, player.x, player.y, cleared)) {
+      if (!inTerritory || d > (enemy.boss ? bossSight(enemy) : 6.8) || !world.sight(enemy.x, enemy.y, player.x, player.y, cleared)) {
         patrol(game,enemy,dt);
         return;
       }
@@ -760,10 +956,10 @@
     }
     if (time < enemy.ready || time < enemy.hurtUntil) return;
     const home = { x: enemy.homeX, y: enemy.homeY };
-    const retreat = !insideZone || d > (enemy.boss ? 21 : 9.1) ||
-      distance(enemy, home) > (enemy.boss ? 19.5 : enemy.minion ? 9 : 5.8);
+    const retreat = !inTerritory || d > (enemy.boss ? 26 : 9.1) ||
+      distance(enemy, home) > (enemy.boss ? 22 : enemy.minion ? 9 : 5.8);
     const seen = d < (enemy.boss ? bossSight(enemy) : 8.4) && world.sight(enemy.x, enemy.y, player.x, player.y, cleared);
-    if (!retreat && seen && enemy.boss && time >= enemy.nextSpecial) {
+    if (!retreat && seen && enemy.boss && d <= bossRange(enemy) && time >= enemy.nextSpecial) {
       bossSignature(game,enemy,angleTo(enemy,player));
       return;
     }
@@ -892,17 +1088,21 @@
       fallSide:side/norm,fallForward:forward/norm,fromX:x,fromY:y,endX:enemy.x,endY:enemy.y});
     const lootId = enemy.id;
     const arrowId = `ammo-${enemy.stage%2 ? "fire" : "poison"}-${lootId}`;
-    const dropId = enemy.boss ? `relic-${enemy.zone.biome}` :
-      enemy.minion ? arrowId : enemy.member === 1 ? "bow-"+lootId : lootId;
     const sideX = enemy.x - dy*.76, sideY = enemy.y + dx*.76;
     const beside = world.free(sideX,sideY,.2,game.cleared) &&
       world.sight(enemy.x,enemy.y,sideX,sideY,game.cleared);
     const drop = beside ? {x:sideX,y:sideY} : enemy;
     const appearAt = time + (meleeFall ? .76 : .50);
-    const drops = [dropId];
-    if (!enemy.boss && !enemy.minion && enemy.member%2===1) drops.push(arrowId);
-    if (!enemy.boss && enemy.member%2===0) drops.push("potion-"+lootId);
-    if (!enemy.boss && enemy.member===2) drops.push("speed-"+lootId);
+    // Regular mobs NEVER drop treasures — only combat supplies! Bosses ALWAYS drop high-tier Gold/Red treasure + relic gear!
+    const drops = [];
+    if (enemy.boss) {
+      const treasureId = `${equipment.bossTreasures[enemy.zone.biome]}#b${enemy.zone.biome}`;
+      drops.push(treasureId, `relic-${enemy.zone.biome}`);
+    } else {
+      if (enemy.minion || enemy.member % 2 === 1) drops.push(arrowId);
+      if (enemy.member % 2 === 0) drops.push("potion-" + lootId);
+      if (enemy.member === 2) drops.push("speed-" + lootId);
+    }
     let dropped;
     for (const id of drops) {
       if (!game.bag.includes(id) && !Object.values(game.equipped).includes(id) &&
@@ -927,8 +1127,7 @@
     game.cleared++;
     stats(game);
     if (enemy.final) game.bolts.length = 0;
-    game.events.push({type:enemy.final ? "victory" : "clear",name:enemy.name,
-      relic:enemy.boss ? dropId : null});
+    game.events.push({type:"clear",name:enemy.name,relic:dropped});
   }
 
   function castPlayerSkill(game,index) {
@@ -1036,15 +1235,64 @@
     game.bolts = game.bolts.filter(bolt => bolt.lifetime > 0);
   }
 
-  function updateView(player, input, dt) {
+  function verticalLockTarget(game) {
+    const { player, cleared } = game;
+    const dx = Math.cos(player.angle), dy = Math.sin(player.angle);
+    const maxDist = isBow(game) ? 14.5 : 8.5;
+    let best = null, bestScore = Infinity;
+    for (const enemy of game.enemies) {
+      if (enemy.hp <= 0) continue;
+      const ex = enemy.x - player.x, ey = enemy.y - player.y;
+      const along = ex * dx + ey * dy;
+      if (along <= .25 || along > maxDist) continue;
+      const side = Math.abs(ey * dx - ex * dy);
+      const halfWidth = (enemy.boss ? .78 : .52) + along * .14;
+      if (side > halfWidth) continue;
+      if (!world.sight(player.x, player.y, enemy.x, enemy.y, cleared)) continue;
+      const angleErr = Math.abs(angleDelta(player.angle, angleTo(player, enemy)));
+      const score = angleErr * 5 + along * .08 - (enemy.boss ? .12 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = enemy;
+      }
+    }
+    return best;
+  }
+
+  function autoAdjustPitch(game, dt) {
+    const { player, time } = game;
+    const locked = verticalLockTarget(game);
+    game.verticalLock = locked;
+    if (!locked) {
+      // Gently level out pitch when no target is in front so the crosshair stays natural.
+      if (Math.abs(player.pitch) > .001 && !player.tiltRate) {
+        player.pitch *= Math.exp(-dt * 2.2);
+        if (Math.abs(player.pitch) < .001) player.pitch = 0;
+      }
+      return;
+    }
+    const dx = Math.cos(player.angle), dy = Math.sin(player.angle);
+    const along = Math.max(.35, (locked.x - player.x) * dx + (locked.y - player.y) * dy);
+    const targetZ = world.elevation(locked.x, locked.y) + flightHeight(locked, time) +
+      bodyHeights[locked.sprite] * enemyScale(locked) * .52;
+    const pose = camera.pose(game, player.viewHeight, player.viewRatio);
+    const currentZ = pose.aimHeight + pose.slope * along;
+    const errZ = targetZ - currentZ;
+    const sensitivity = Math.max(.18, along * player.viewRatio * 2 * pose.fov);
+    const desiredStep = errZ / sensitivity;
+    const blend = 1 - Math.exp(-dt * 16);
+    player.pitch = Math.max(-.27, Math.min(.27, player.pitch + desiredStep * blend));
+  }
+
+  function updateView(player, input, dt, hasVerticalLock = false) {
     if (input.viewRatio > 0) player.viewRatio = input.viewRatio;
     if (input.viewHeight > 0) player.viewHeight = input.viewHeight;
     const ramp = 1 - Math.exp(-dt * 8);
-    const turn = input.turn || 0, tilt = input.tilt || 0;
+    const turn = input.turn || 0, tilt = hasVerticalLock ? 0 : (input.tilt || 0);
     player.turnRate = turn ? player.turnRate + (turn * .50 * turnMultiplier - player.turnRate) * ramp : 0;
     player.tiltRate = tilt ? player.tiltRate + (tilt * .275 * turnMultiplier - player.tiltRate) * ramp : 0;
     const yaw = (input.turnTap || 0) * .009 + player.turnRate * dt + (input.look || 0);
-    const pitch = (input.tiltTap || 0) * .008 + player.tiltRate * dt + (input.pitch || 0);
+    const pitch = hasVerticalLock ? 0 : ((input.tiltTap || 0) * .008 + player.tiltRate * dt + (input.pitch || 0));
     player.angle = angleDelta(player.angle + yaw, 0);
     player.pitch = Math.max(-.27, Math.min(.27, player.pitch + pitch));
   }
@@ -1054,12 +1302,15 @@
     const dt = Math.max(0, Math.min(elapsed, .05));
     const {player} = game;
     game.time += dt;
-    updateView(player, input, dt);
+    const preLock = Boolean(verticalLockTarget(game));
+    updateView(player, input, dt, preLock);
     if (game.hp === 0) return;
+    autoAdjustPitch(game, dt);
     const {time} = game;
     game.recoil = Math.max(0, game.recoil - dt * 3.7);
     game.shake = Math.max(0, (game.shake || 0) - dt * 2.8);
     const forward = input.forward || 0, side = input.side || 0;
+    if (game.frontView && (forward || side || input.dash || input.attack || input.skill >= 0)) game.frontView = false;
     const direction = player.angle + Math.atan2(side, forward);
     if (input.dash && time >= game.dodgeReady) {
       game.direction = forward || side ? direction : player.angle - Math.PI;
@@ -1090,6 +1341,19 @@
       moved = Math.hypot(oldX - player.x, oldY - player.y);
       game.climbing = moved > .002 && world.elevation(player.x, player.y) - oldHeight > moved * .18;
       game.stride += moved * 6.6;
+      if (moved > .002) revealFog(game, player.x, player.y, 13);
+    }
+    if (!game.leftLobby && !isInLobby(game)) {
+      game.leftLobby = true;
+      game.events.push({ type: "leaveLobby" });
+    }
+    if (game.leftLobby && !game.raidWon && !game.raidFailed && !game.dead) {
+      game.raidRemaining = Math.max(0, game.raidRemaining - dt);
+      if (!checkRaidGoal(game) && game.raidRemaining <= 0) {
+        game.raidFailed = true;
+        game.dead = true;
+        game.events.push({ type: "raidTimeout", total: totalTreasureValue(game) });
+      }
     }
     game.walking = Math.min(1, Math.max(0, game.walking + dt * (moved > .002 ? 7 : -8)));
     frameCombat(game,dt);
@@ -1120,7 +1384,7 @@
       if (game.dead) break;
       if (enemy.effects) updateEffects(game, enemy);
       if (enemy.hp > 0 && (enemy.engaged ||
-          Math.abs(enemy.x-player.x)<(enemy.boss?28:22) && Math.abs(enemy.y-player.y)<(enemy.boss?28:22))) updateEnemy(game,enemy,dt);
+          Math.abs(enemy.x-player.x)<(enemy.boss?32:22) && Math.abs(enemy.y-player.y)<(enemy.boss?32:22))) updateEnemy(game,enemy,dt);
     }
     if (!game.dead) updateRespawns(game);
     advanceEffects(game);
@@ -1138,9 +1402,11 @@
     game.impacts = game.impacts.filter(entry => time - entry.start < .6);
   }
 
-  const Game = { stages, playerSkills, meleeForm, camera, turnMultiplier, distance, angleTo, angleDelta, create, step, countFor, snapshot, stats, advanceEffects, target, isBow, aimRay, attackMotion, corpseMotion,
+  const Game = { stages, playerSkills, meleeForm, camera, turnMultiplier, distance, angleTo, angleDelta, create, step, countFor, snapshot, stats, advanceEffects, target, isBow, aimRay, attackMotion, corpseMotion, verticalLockTarget,
     currentWeapon,effectiveGear,selectWeapon,repairGear,completed,travel,bossTarget,bossSight,bossRange,signatures,skills,
-    nearbyChest,nearbyMushroom,harvest,openChest,dropLoot,enemyScale,flightHeight };
+    nearbyChest,nearbyMushroom,harvest,openChest,dropLoot,enemyScale,flightHeight,
+    startingCoins,raidTarget,raidDuration,fogStep,fogWidth,fogHeight,
+    isInLobby,revealFog,isExplored,totalTreasureValue,checkRaidGoal,canBuy,canSell,buyShopItem,sellTreasure,sellAllTreasures,returnToLobby };
   if (typeof module !== "undefined") module.exports = Game;
   else window.InsectGame = Game;
 })();

@@ -8,8 +8,9 @@
     ridge:"#805148", moss:"#7d8a3a", turquoise:"#43bea6", flame:"#ee934c", poison:"#a9cf60",
     bladeSteel:"#b9cbd2",
     chest:"#76502d", rim:"#b08b50", metal:"#697268",
+    humanSkin:"#e3b490", humanShade:"#c9936d", hair:"#1e1e23", glass:"#15171c", lens:"#d6e9f2", lip:"#b86c67",
   };
-  const glossyPaints = new Set(["bladeSteel","gold","metal","steel","black","shell","claw","amber","poison","flame","turquoise","white","ivory"]);
+  const glossyPaints = new Set(["bladeSteel","gold","metal","steel","black","shell","claw","amber","poison","flame","turquoise","white","ivory","glass","lens"]);
   const shades = Object.fromEntries(Object.entries(colors).map(([key,value]) => {
     const n = Number.parseInt(value.slice(1),16), rgb = [n>>16,(n>>8)&255,n&255];
     const glossy = glossyPaints.has(key);
@@ -43,7 +44,44 @@
     }
     return {vertices,faces};
   }
-  const meshes = [sphere(3,5), sphere(4,7), sphere(6,11), sphere(7,13)];
+  const meshes = [sphere(3,5), sphere(4,7), sphere(6,11), sphere(7,13), sphere(10,18)];
+  function cylinder(sides) {
+    const vertices = [[0,-1,0],[0,1,0]], faces = [];
+    for (let i=0;i<sides;i++) {
+      const a = Math.PI*2*i/sides, x = Math.cos(a), z = Math.sin(a);
+      vertices.push([x,-1,z],[x,1,z]);
+    }
+    for (let i=0;i<sides;i++) {
+      const k = (i+1)%sides;
+      const b0 = 2+i*2, t0 = 3+i*2, b1 = 2+k*2, t1 = 3+k*2;
+      faces.push([b0,t0,t1,b1], [0,b0,b1], [1,t1,t0]);
+    }
+    return {vertices,faces};
+  }
+  const tube = cylinder(12);
+  // Tapered pleated 3D cloak mesh (narrow at shoulders z=+1, widening smoothly to flowing hem z=-1)
+  function capeShape() {
+    const rows = [
+      [1.0, .62, .00], [.42, .80, -.12], [-.25, .96, -.28], [-1.0, 1.08, -.52],
+    ];
+    const cols = [-1, -.55, 0, .55, 1];
+    const vertices = [], faces = [];
+    for (const [z, w, back] of rows) {
+      for (let j=0;j<cols.length;j++) {
+        const u = cols[j];
+        const pleat = (j%2 ? -.16 : .14) * (1 - (z+1)*.35);
+        vertices.push([u * w, back + pleat - u*u*.18, z]);
+      }
+    }
+    const stride = cols.length;
+    for (let i=0;i<rows.length-1;i++) for (let j=0;j<stride-1;j++) {
+      const a = i*stride+j, b = a+1, c = (i+1)*stride+j, d = c+1;
+      // Double-sided so both front and back views render smoothly
+      faces.push([a,b,d,c], [a,c,d,b]);
+    }
+    return {vertices,faces};
+  }
+  const capeMesh = capeShape();
   const box = { vertices:[[-1,-1,-1],[-1,1,-1],[1,1,-1],[1,-1,-1],[-1,-1,1],[-1,1,1],[1,1,1],[1,-1,1]],
     faces:[[0,1,2,3],[4,7,6,5],[0,4,5,1],[1,5,6,2],[2,6,7,3],[3,7,4,0]] };
   const blade = {
@@ -64,28 +102,38 @@
         a:r,b:Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2])*(customMesh ? .5 : .57),
         c:customMesh ? r*.26 : r,paint,alpha,basis:[side,axis,up],customMesh});
     };
-    return {parts,add,link};
+    const rod=(a,b,r,paint,alpha=1)=>{
+      const len=Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+      if (len<.001) return;
+      const axis=norm([b[0]-a[0],b[1]-a[1],b[2]-a[2]]);
+      const side=norm(cross(axis,Math.abs(axis[2])>.9?[1,0,0]:[0,0,1]));
+      const up=cross(axis,side);
+      parts.push({x:(a[0]+b[0])/2,y:(a[1]+b[1])/2,z:(a[2]+b[2])/2,
+        a:r,b:len*.52,c:r,paint,alpha,basis:[side,axis,up],customMesh:tube});
+    };
+    return {parts,add,link,rod};
   }
 
-  function heldWeapon(add,link,hand,direction,form) {
+  function heldWeapon(add,link,hand,direction,form,rod=link) {
     const point=length=>hand.map((value,i)=>value+direction[i]*length);
     const crossguard=norm(cross(direction,[0,1,0]));
-    const tip=point(form==="spear" ? .92 : form==="dagger" ? .43 : .7);
-    const shaft=point(form==="spear" ? .67 : form==="axe" ? .58 : .14);
+    const tip=point(form==="spear" ? .92 : form==="dagger" ? .43 : .72);
+    const shaft=point(form==="spear" ? .67 : form==="axe" ? .58 : .15);
     if (form==="stick") {
-      link(point(-.13),tip,.056,"tan");
-      link(point(-.12),point(.10),.058,"brown");
+      rod(point(-.13),tip,.032,"tan");
+      rod(point(-.12),point(.10),.035,"brown");
     } else if (form==="axe") {
-      link(point(-.13),tip,.039,"tan");
+      rod(point(-.13),tip,.024,"tan");
       const edge=shaft.map((value,i)=>value+crossguard[i]*.19);
       link(shaft,edge,.125,"bladeSteel",1,blade);
-      add(...shaft,.05,.052,.055,"metal");
+      add(...shaft,.042,.044,.046,"metal");
     } else {
-      link(point(-.12),shaft,.032,"brown");
+      rod(point(-.13),shaft,.020,"brown");
+      add(...point(-.14),.028,.028,.028,"gold");
       if (form!=="spear") {
-        link(shaft.map((n,i)=>n-crossguard[i]*.096),shaft.map((n,i)=>n+crossguard[i]*.096),.021,"gold");
+        rod(shaft.map((n,i)=>n-crossguard[i]*.095),shaft.map((n,i)=>n+crossguard[i]*.095),.016,"gold");
       }
-      link(shaft,tip,.066,"bladeSteel",1,blade);
+      link(shaft,tip,.052,"bladeSteel",1,blade);
     }
   }
 
@@ -99,52 +147,61 @@
   }
 
   function knight(game, aim, base) {
-    const {parts,add,link} = assembly();
-    const step = Math.sin(game.stride) * game.walking;
-    const breathe = Math.sin(game.time * 2.7) * .009;
-    const {windup,sweep,draw,release,alternate} = window.InsectGame.attackMotion(game);
+    const {parts,add,link,rod} = assembly();
+    const preview = Boolean(game.frontView);
+    const step = preview ? 0 : Math.sin(game.stride) * game.walking;
+    const breathe = Math.sin(game.time * 2.5) * .007;
+    const {windup,sweep,draw,release,alternate} = preview ? {windup:0,sweep:0,draw:0,release:0,alternate:false} : window.InsectGame.attackMotion(game);
     const direction = alternate ? 1 : -1;
-    const bow = game.activeWeapon==="ranged" && game.shieldRaise<.16;
+    const bow = !preview && game.activeWeapon==="ranged" && game.shieldRaise<.16;
     const shield=window.InsectGame.effectiveGear(game,"shield");
     const form=window.InsectGame.currentWeapon(game)?.form ?? "unarmed";
-    const dip = Math.max(0, game.dodge - game.time) * .42;
-    const hip = .44 - dip + .024 * Math.abs(step) - .048 * sweep + breathe;
-    const lean = sweep * .16 - windup * .07 + game.shieldRaise * .05;
-    const turn = bow ? draw * .17 : direction * (windup * .12 - sweep * .24);
-    const sway = Math.sin(game.stride * .5 + game.time * 2.2) * (.025 + game.walking * .045);
+    const dip = preview ? 0 : Math.max(0, game.dodge - game.time) * .42;
+    const hip = .49 - dip + .022 * Math.abs(step) - .045 * sweep + breathe;
+    const lean = preview ? .01 : sweep * .16 - windup * .07 + game.shieldRaise * .05;
+    const turn = preview ? 0 : bow ? draw * .17 : direction * (windup * .12 - sweep * .24);
+    const sway = Math.sin(game.stride * .5 + game.time * 2.0) * (.02 + (preview ? 0 : game.walking * .045));
 
-    // Sculpted layered torso: steel cuirass, chest ridge, waist belt & gold buckle
-    add(0,lean*.52,hip+.17,.158,.102,.215,"teal");
-    add(0,lean*.58+.048,hip+.20,.145,.072,.135,"steel");
-    add(0,lean*.62+.076,hip+.21,.052,.038,.095,"gold");
-    add(0,0,hip+.03,.156,.115,.046,"brown");
-    add(0,.095,hip+.03,.046,.028,.044,"gold");
-    // Armored waist tassets
+    // Youthful heroic athletic torso: tapered forest tunic, sculpted steel breastplate, neat collar & leather belt
+    add(0,lean*.50,hip+.165,.118,.078,.195,"teal");
+    add(0,lean*.56+.028,hip+.205,.120,.058,.112,"steel");
+    add(0,lean*.60+.052,hip+.212,.028,.022,.072,"gold");
+    add(0,lean*.62,hip+.318,.082,.068,.030,"metal");
+    add(0,lean*.64+.012,hip+.326,.070,.058,.018,"gold");
+    add(0,0,hip+.030,.122,.086,.034,"brown");
+    add(0,.076,hip+.030,.034,.020,.032,"gold");
     for (const side of [-1,1]) {
-      add(side*.115,lean*.15-.01+step*side*.025,hip-.035,.068,.078,.082,"metal");
+      add(side*.082,lean*.15-.005+step*side*.022,hip-.030,.048,.056,.064,"metal");
     }
 
-    // Articulated 3-tier flowing leaf cloak
-    const billow = .04 + game.walking * .085 + sweep * .07 + dip * .16;
-    add(0,lean*.66-.095,hip+.265,.175,.058,.085,"green");
-    add(sway*.45,lean*.45-.125-billow*.45,hip+.135,.182,.048,.135,"green");
-    add(sway,lean*.22-.155-billow,hip-.015,.168,.038,.115,"moss");
-    add(0,lean*.72-.105,hip+.29,.152,.055,.058,"mint");
+    // Real tapered pleated 3D emerald cloak draping smoothly from shoulders to hem
+    const billow = .035 + (preview ? .018 : game.walking * .10 + sweep * .08 + dip * .18);
+    parts.push({x:sway*.45,y:lean*.52-.078-billow*.35,z:hip+.095,a:.165,b:.055+billow*.55,c:.215,paint:"green",alpha:1,customMesh:capeMesh});
+    add(0,lean*.62-.065,hip+.288,.118,.045,.034,"moss");
 
-    // Quiver on back when carrying arrows
     if (game.arrows > 0) {
-      link([-.11,lean*.4-.135,hip+.06],[.08,lean*.65-.155,hip+.31],.042,"brown");
-      link([.04,lean*.65-.16,hip+.29],[.11,lean*.68-.165,hip+.37],.014,"ivory");
-      link([.07,lean*.65-.15,hip+.28],[.14,lean*.68-.155,hip+.36],.014,"white");
+      rod([-.09,lean*.4-.115,hip+.07],[.08,lean*.65-.135,hip+.31],.030,"brown");
+      rod([.04,lean*.65-.14,hip+.29],[.10,lean*.68-.145,hip+.37],.009,"ivory");
+      rod([.07,lean*.65-.13,hip+.28],[.13,lean*.68-.135,hip+.36],.009,"white");
     }
 
-    // Sculpted helmet: steel dome, visor slit, brow trim & multi-segment leaf plume
-    add(0,lean,hip+.46,.128,.122,.145,"steel");
-    add(0,lean+.088,hip+.455,.092,.046,.032,"dark");
-    add(0,lean+.074,hip+.492,.118,.058,.026,"gold");
-    add(0,lean,hip+.405,.142,.128,.038,"ochre");
-    add(sway*.3,lean-.03,hip+.585,.034,.118,.062,"mint");
-    add(sway*.85,lean-.135-billow*.3,hip+.56,.028,.092,.046,"green");
+    // Slender human neck & sculpted head
+    const hy = lean, hz = hip + .465;
+    rod([0,hy-.004,hip+.315],[0,hy-.004,hip+.430],.039,"humanShade");
+    if (!preview) {
+      add(0,hy,hz,.102,.106,.118,"humanSkin");
+      add(0,hy+.018,hz-.050,.074,.078,.056,"humanSkin");
+      for (const side of [-1,1]) {
+        add(side*.102,hy-.004,hz-.008,.019,.026,.036,"humanShade");
+      }
+      add(0,hy-.024,hz+.034,.112,.108,.098,"hair");
+      add(0,hy-.060,hz-.018,.102,.066,.080,"hair");
+      for (const side of [-1,1]) {
+        add(side*.090,hy-.018,hz+.016,.028,.068,.070,"hair");
+        rod([side*.086,hy+.096,hz+.022],[side*.108,hy+.002,hz+.022],.006,"glass");
+        rod([side*.108,hy+.002,hz+.022],[side*.106,hy-.028,hz-.004],.005,"glass");
+      }
+    }
 
     let projectBow, bowShape;
     if (bow) {
@@ -162,26 +219,29 @@
     }
     for (const side of [-1,1]) {
       const stride = (step + sweep*.60) * side;
-      const knee = [side*.089,.02+stride*.095,hip*.53+Math.max(0,stride)*.032];
-      const boot = [side*.094,stride*.16,.07+Math.max(0,stride)*.065];
-      link([side*.085,0,hip],knee,.064,"teal");
-      add(knee[0],knee[1]+.03,knee[2],.055,.052,.055,"metal");
-      link(knee,boot,.052,"brown");
-      add(boot[0],boot[1]+.028,boot[2],.065,.098,.062,"tan");
-      add(boot[0],boot[1]+.068,boot[2]-.015,.054,.048,.040,"metal");
-      const shoulder = [side*.165,lean + side * turn,hip+.285];
-      const elbow = [side*.205,.02-stride*.06,hip+.135];
-      const hand = [side*.23,.08-stride*.085,hip+.058];
-      if (game.climbing) {
+      const knee = [side*.076,.02+stride*.095,hip*.52+Math.max(0,stride)*.032];
+      const boot = [side*.082,stride*.16,.065+Math.max(0,stride)*.065];
+      rod([side*.072,0,hip],knee,.046,"teal");
+      add(knee[0],knee[1]+.022,knee[2],.042,.040,.042,"metal");
+      rod(knee,boot,.039,"brown");
+      add(boot[0],boot[1]+.026,boot[2],.050,.084,.048,"tan");
+      add(boot[0],boot[1]+.058,boot[2]-.010,.040,.038,.030,"metal");
+      const shoulder = [side*.138,lean + side * turn,hip+.275];
+      const elbow = [side*(preview ? .188 : .180),.02-stride*.06,hip+.135];
+      const hand = [side*(preview ? .225 : .205),preview ? .05 : .08-stride*.085,hip+(preview ? .04 : .058)];
+      if (game.climbing && !preview) {
         hand[1] += .14;
         hand[2] += .22 + stride * .07;
       }
-      if (bow) {
+      if (preview) {
+        if (side > 0) { hand[0] += .02; hand[1] += .04; hand[2] += .03; }
+        else { hand[0] -= .02; hand[1] += .04; hand[2] += .02; }
+      } else if (bow) {
         const target = projectBow(side > 0 ? 0 : bowShape.drawHand);
         hand[0] = target[0];
         hand[1] = target[1];
         hand[2] = target[2];
-        elbow[0] = side * (.20 + (side < 0 ? draw * .17 : 0));
+        elbow[0] = side * (.18 + (side < 0 ? draw * .17 : 0));
         elbow[1] = (hand[1] + shoulder[1]) * .60;
         elbow[2] += .10;
       } else if (side > 0) {
@@ -197,36 +257,48 @@
         hand[1] += game.shieldRaise*.32;
         hand[0] -= game.shieldRaise*.10;
       }
-      link(shoulder,elbow,.052,"teal");
-      // Layered pauldron with gold trim
-      add(...shoulder,.084,.094,.076,"steel");
-      add(shoulder[0]+side*.012,shoulder[1],shoulder[2]+.026,.076,.082,.032,"gold");
-      link(elbow,hand,.048,"metal");
-      add(...hand,.046,.046,.046,"brown");
-      if (!bow && side<0 && shield) shieldShape(add,link,hand[0],hand[1]+.06,hand[2]+.07,shield.style==="wood");
-      if (side>0 && game.activeWeapon!=="ranged" && form!=="unarmed") {
+      rod(shoulder,elbow,.034,"teal");
+      add(...shoulder,.058,.066,.050,"steel");
+      add(shoulder[0]+side*.008,shoulder[1],shoulder[2]+.018,.052,.056,.020,"gold");
+      rod(elbow,hand,.030,"metal");
+      add(...hand,.030,.032,.030,"humanSkin");
+      if (preview && side < 0 && shield) {
+        // Angled 3/4 kite shield beside left side showing emblem clearly without blocking torso
+        add(hand[0]-.045,hand[1]+.055,hand[2]+.04,.11,.08,.21,"metal");
+        add(hand[0]-.052,hand[1]+.072,hand[2]+.04,.095,.072,.19,shield.style==="wood"?"tan":"steel");
+        add(hand[0]-.058,hand[1]+.105,hand[2]+.04,.034,.028,.055,"gold");
+      } else if (!bow && !preview && side<0 && shield) {
+        shieldShape(add,link,hand[0],hand[1]+.06,hand[2]+.07,shield.style==="wood");
+      }
+      if (side>0 && (preview || game.activeWeapon!=="ranged") && form!=="unarmed") {
         const thrust=form==="spear";
-        const dir=norm([.23+windup*.47-direction*sweep*(thrust?.35:1.63),
+        const dir=preview ? norm([.38,.16,.91]) : norm([.23+windup*.47-direction*sweep*(thrust?.35:1.63),
           .30+sweep*(thrust?1.4:.67),.86-sweep*1.12]);
-        heldWeapon(add,link,hand,dir,form);
+        heldWeapon(add,link,hand,dir,form,rod);
       }
     }
-    if (bow) {
+    if (preview && game.activeWeapon==="ranged") {
+      // Sleek slender bow held cleanly at the boy's right side during front preview
+      const bx=.28, by=.06, bz=hip+.08;
+      const pts=[[bx+.02,by-.14,bz-.34],[bx+.06,by-.02,bz-.16],[bx+.07,by+.03,bz],[bx+.06,by-.02,bz+.16],[bx+.02,by-.14,bz+.34]];
+      for (let i=1;i<pts.length;i++) rod(pts[i-1],pts[i],.015,"amber");
+      rod(pts[0],pts[4],.005,"ivory");
+    } else if (bow) {
       const nock = projectBow(bowShape.nock);
       for (const limb of bowShape.limbs) {
         let from = projectBow(0);
-        for (let j = 1; j <= 5; j++) {
-          const t = j/5, u = 1-t;
+        for (let j = 1; j <= 6; j++) {
+          const t = j/6, u = 1-t;
           const d = [u*u*u,3*u*u*t,3*u*t*t,t*t*t];
           const [along,across] = [0,1].map(axis => limb.reduce((sum,point,i) => sum + point[axis]*d[i],0));
           const to = projectBow(along,across);
-          link(from,to,.032-.003*j,j<4?"amber":"ochre");
+          rod(from,to,.017-.0016*j,j<5?"amber":"ochre");
           from = to;
         }
-        link(from,nock,.009,"ivory");
+        rod(from,nock,.005,"ivory");
       }
       if (release < .23 && game.arrows > 0) {
-        link(nock,projectBow(bowShape.arrowTip),.011,game.arrowType === "poison" ? "poison" : game.arrowType === "fire" ? "flame" : "white");
+        rod(nock,projectBow(bowShape.arrowTip),.007,game.arrowType === "poison" ? "poison" : game.arrowType === "fire" ? "flame" : "white");
       }
     }
     return parts;
@@ -431,19 +503,26 @@
     return parts;
   }
 
-  function trunk(open) {
+  function trunk(open, tier = "wood") {
+    const body = tier === "gold" ? "amber" : tier === "silver" ? "steel" : "chest";
+    const trim = tier === "gold" ? "gold" : tier === "silver" ? "bladeSteel" : "rim";
+    const clasp = tier === "gold" ? "violet" : tier === "silver" ? "turquoise" : "gold";
     const at=(x,y,z,a,b,c,paint,turn=0)=>({x,y,z,a,b,c,paint,solid:true,turn,alpha:1});
-    const pieces = [at(0,0,.21,.39,.29,.22,"chest"), at(0,0,.09,.40,.30,.055,"rim"),
-      at(0,.295,.256,.058,.025,.073,"gold"), at(0,.314,.243,.020,.017,.026,"dark")];
+    const pieces = [at(0,0,.21,.39,.29,.22,body), at(0,0,.09,.40,.30,.055,trim),
+      at(0,.295,.256,.064,.028,.078,clasp), at(0,.318,.243,.022,.018,.028,"dark")];
     for (const side of [-1,1]){
-      pieces.push(at(side*.306,.005,.235,.038,.308,.223,"rim"));
+      pieces.push(at(side*.306,.005,.235,.038,.308,.223,trim));
     }
-    if(open) pieces.push(at(0,-.26,.62,.39,.27,.055,"chest",1.24),at(0,-.22,.64,.34,.016,.028,"gold",1.24));
-    else pieces.push(at(0,0,.46,.397,.3,.077,"chest"),at(0,.294,.447,.396,.02,.024,"gold"),
-      at(-.308,0,.50,.037,.30,.034,"rim"),at(.308,0,.50,.037,.30,.034,"rim"));
+    if(open) pieces.push(at(0,-.26,.62,.39,.27,.055,body,1.24),at(0,-.22,.64,.34,.016,.028,trim,1.24));
+    else pieces.push(at(0,0,.46,.397,.3,.077,body),at(0,.294,.447,.396,.02,.024,trim),
+      at(-.308,0,.50,.037,.30,.034,trim),at(.308,0,.50,.037,.30,.034,trim));
     return pieces;
   }
-  const chests = [trunk(false),trunk(true)];
+  const chests = {
+    wood: [trunk(false, "wood"), trunk(true, "wood")],
+    silver: [trunk(false, "silver"), trunk(true, "silver")],
+    gold: [trunk(false, "gold"), trunk(true, "gold")],
+  };
 
   function equipmentShape(kind) {
     const {parts,add,link} = assembly();
@@ -502,10 +581,25 @@
         add(0,.02,.30,.072,.071,.080,"orange");
         add(0,.02,.36,.063,.068,.059,"amber");
         break;
+      case "treasure-0":
+      case "treasure-1":
+      case "treasure-2":
+      case "treasure-3":
+      case "treasure-4": {
+        const gemPaint = ["mint","turquoise","violet","gold","red"][Number(kind.slice(-1))] || "gold";
+        add(0,0,.09,.15,.15,.045,"gold");
+        add(0,0,.28,.125,.125,.175,gemPaint);
+        add(0,0,.43,.068,.068,.068,"white",.72);
+        for (let i=0;i<4;i++) {
+          const a = i * Math.PI / 2;
+          link([Math.cos(a)*.13,Math.sin(a)*.13,.11],[Math.cos(a)*.09,Math.sin(a)*.09,.34],.018,"gold");
+        }
+        break;
+      }
     }
     return parts;
   }
-  const drops = Object.fromEntries(["weapon","stick","dagger","spear","axe","sword","bow","shield","wood-shield","charm","ammo","potion","speed","food"].map(kind => [kind,equipmentShape(kind)]));
+  const drops = Object.fromEntries(["weapon","stick","dagger","spear","axe","sword","bow","shield","wood-shield","charm","ammo","potion","speed","food","treasure-0","treasure-1","treasure-2","treasure-3","treasure-4"].map(kind => [kind,equipmentShape(kind)]));
 
   function mushroomPatch() {
     const {parts,add,link} = assembly();
@@ -536,7 +630,7 @@
     const phase=collapse ? actor.stride + actor.fall*(actor.flying?7:2.3) +
       collapse.twitch*Math.sin(collapse.age*24)*1.50 : actor.stride+time*(actor.flying?7:2.3);
     const shape=options.mushroom ? mushrooms : options.drop ? drops[options.drop] : options.knight ? knight(options.knight,options.aim,options.base) :
-      chest ? chests[Number(options.open)] : rig(actor.sprite,phase,cast,actor.flying,actor.minion,strike);
+      chest ? (chests[options.chestTier] ?? chests.wood)[Number(options.open)] : rig(actor.sprite,phase,cast,actor.flying,actor.minion,strike);
     const size=chest?1:options.size;
     const angle=options.mushroom ? actor.x : options.drop ? time * .75 + actor.x : options.knight ? actor.angle : chest ? Math.PI * .20 : actor.facing;
     const cos=Math.cos(angle), sin=Math.sin(angle);
@@ -556,7 +650,7 @@
     const tiles=[];
     for(const part of shape){
       const large=Math.min(part.a,part.c)>.11;
-      const mesh=part.customMesh ?? (part.solid?box:meshes[large&&detail===2?3:part.a<.052?Math.max(0,detail-1):detail]);
+      const mesh=part.customMesh ?? (part.solid?box:options.knight ? meshes[large?4:3] : meshes[large&&detail===2?3:part.a<.052?Math.max(0,detail-1):detail]);
       const points=mesh.vertices.map(([a,b,c])=>{
         const x=a*part.a,y=b*part.b,z=c*part.c;
         const basis=part.basis;
@@ -607,7 +701,8 @@
         const light = (.18 + .58*diffuse + .16*hemi + bounce) * ao + .28*Math.pow(rim, 2.2) + cast*.14 + recoil*.95 + rageGlow + chargePulse;
         const shade=Math.max(0,Math.min(31,Math.round((light+gleam)*24)));
         const d=p.reduce((sum,v)=>sum+v.d,0)/p.length;
-        tiles.push({p,d,color:shades[part.paint][shade],edge:shades[part.paint][Math.max(0,shade-3)],alpha:part.alpha*(collapse?.opacity ?? 1)*Math.max(.56,1-options.distance*.020)});
+        const color = shades[part.paint][shade];
+        tiles.push({p,d,color,edge:options.knight ? color : shades[part.paint][Math.max(0,shade-3)],alpha:part.alpha*(collapse?.opacity ?? 1)*Math.max(.56,1-options.distance*.020)});
       }
     }
     tiles.sort((a,b)=>b.d-a.d);

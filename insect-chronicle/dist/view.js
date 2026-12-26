@@ -6,6 +6,7 @@
   const surface = window.InsectGround;
   const loadImage = (file) => Object.assign(new Image(), { src: file });
   const backdrop = loadImage("assets/forest.jpg");
+  const heroHead = loadImage("assets/hero-head.png");
   const meshes = window.InsectMeshes;
 
   const colors = [[48, 55, 32], [36, 53, 44], [47, 60, 36], [51, 42, 56], [74, 44, 31]];
@@ -459,8 +460,12 @@
             hillDepth(p.x,p.y - p.scale * .38) + .2 < p.d) continue;
         const data = equipment.item(obj.id);
         const upgrade = Boolean(equipment.upgradeHint(data,game.equipped,game.condition));
-        const label = data.kind === "ammo" ? `${data.name} +${obj.amount ?? data.amount}` : `${data.relic ? "✦ " : upgrade ? "▲ " : ""}${data.name}`;
-        labels.push({p,data,upgrade,label});
+        const isVal = data.kind === "treasure";
+        const tag = data.rarityLabel ? `[${data.rarityLabel}] ` : "";
+        const label = isVal ? `${tag}${data.name} · ¥${data.value.toLocaleString()}` :
+          data.kind === "ammo" ? `${data.name} +${obj.amount ?? data.amount}` :
+          `${data.relic ? "✦ " : upgrade ? "▲ " : ""}${tag}${data.name}`;
+        labels.push({p,data,upgrade: upgrade || isVal,label});
       }
       labels.sort((a,b) => Number(b.upgrade) - Number(a.upgrade));
       for (const {p,data,upgrade,label} of labels) {
@@ -482,15 +487,15 @@
       ctx.textBaseline = "alphabetic";
     }
 
-    function upgradeHalo(p) {
+    function upgradeHalo(p, color = "#ffcf71") {
       if (p.x < 0 || p.x >= w || p.d >= depths[Math.floor(p.x)] || hillDepth(p.x,p.y) + .22 < p.d) return;
-      const radius = clamp(p.scale*.29,3,34);
+      const radius = clamp(p.scale*.31,3,38);
       ctx.beginPath();
-      ctx.ellipse(p.x,p.y,radius,radius*.31,0,0,Math.PI*2);
-      ctx.fillStyle = "#ffcf713a";
+      ctx.ellipse(p.x,p.y,radius,radius*.32,0,0,Math.PI*2);
+      ctx.fillStyle = color + "40";
       ctx.fill();
-      ctx.strokeStyle = "#ffdc869c";
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = color + "cc";
+      ctx.lineWidth = 1.6;
       ctx.stroke();
     }
 
@@ -535,13 +540,13 @@
           shadow(onGround(actor.x+length,actor.y+length*.61),size*.86,.47);
         }
         ctx.globalAlpha = 1;
-        if (loot && equipment.upgradeHint(loot,game.equipped,game.condition)) upgradeHalo(p);
+        if (loot && (loot.kind === "treasure" || equipment.upgradeHint(loot,game.equipped,game.condition))) upgradeHalo(p, loot.color || "#ffcf71");
         // Composite the knight once so overlapping armor facets do not
         // accumulate opacity and hide the opponent at melee distance.
         const fadeHero = knight && player.combat>.04;
         if (fadeHero) heroCtx.clearRect(0,0,w,h);
-        meshes.draw(fadeHero ? heroCtx : ctx, toScreen, actor, {time:game.time,size,chest,mushroom,viewAngle:player.angle,knight:knight && game,open:chest&&game.opened.includes(actor.id),
-          drop:loot && (loot.style==="wood" ? "wood-shield" : loot.form || loot.kind || loot.slot), distance:p.d, base:world.elevation(actor.x,actor.y),
+        meshes.draw(fadeHero ? heroCtx : ctx, toScreen, actor, {time:game.time,size,chest,chestTier:chest && actor.tier,mushroom,viewAngle:player.angle,knight:knight && game,open:chest&&game.opened.includes(actor.id),
+          drop:loot && (loot.kind === "treasure" ? "treasure-"+(loot.rarity ?? 0) : loot.style==="wood" ? "wood-shield" : loot.form || loot.kind || loot.slot), distance:p.d, base:world.elevation(actor.x,actor.y),
           aim:knight && isBow(game) ? aimRay(game,player) : null,
           flight:loot ? .052 + Math.sin(game.time * 2 + actor.x) * .018 : chest || knight ? 0 : flightHeight(actor, game.time)});
         if (fadeHero) {
@@ -557,6 +562,25 @@
           heroCtx.fillRect(0,0,w,h);
           heroCtx.restore();
           ctx.drawImage(heroLayer,0,0);
+        }
+        if (knight && heroHead.complete && heroHead.naturalWidth && Math.cos(actor.angle - player.angle) < -.25) {
+          const breathe = Math.sin(game.time * 2.5) * .007;
+          const headZ = world.elevation(actor.x, actor.y) + .972 + breathe;
+          const hx = actor.x + Math.cos(actor.angle) * .02, hy = actor.y + Math.sin(actor.angle) * .02;
+          const hp = toScreen(hx, hy, headZ);
+          if (hp.d > .2) {
+            const hh = clamp(hp.scale * .278, 16, h * .44);
+            const hw = hh * (heroHead.naturalWidth / heroHead.naturalHeight);
+            const dx = hp.x - hw * .5, dy = hp.y - hh * .52;
+            ctx.save();
+            // Soft chin shadow cast onto the sculpted neck
+            ctx.fillStyle = "rgba(18,14,10,.34)";
+            ctx.beginPath();
+            ctx.ellipse(hp.x, dy + hh * .99, hw * .22, hh * .055, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.drawImage(heroHead, dx, dy, hw, hh);
+            ctx.restore();
+          }
         }
         if (!chest && actor.attack?.ranged && !actor.attack.resolved) {
           const glow=onGround(actor.x,actor.y,actor.flying?.8:.53);
@@ -730,7 +754,7 @@
       collect(world.decor, "decor", 15);
       collectMeadow(onScreen);
       collect(bridgeRails,"rail",24);
-      collect(game.enemies.filter(e => e.boss), "enemy", 26);
+      collect(game.enemies.filter(e => e.boss), "enemy", 30);
       collect(game.enemies.filter(e => !e.boss), "enemy", 16);
       collect(game.corpses, "enemy", 11);
       collect(game.chests, "chest", 12);
@@ -757,7 +781,7 @@
       for (const {obj, kind, p} of onScreen) {
         if (kind !== "enemy" || obj.fall !== undefined || obj.hp <= 0) continue;
         if (!obj.boss && !obj.engaged && obj.hp === obj.maxHp) continue;
-        const maxD = obj.boss ? 24 : 12;
+        const maxD = obj.boss ? 28 : 12;
         if (p.d < .45 || p.d > maxD || p.x < 12 || p.x > w - 12) continue;
         if (hillDepth(p.x, p.y - p.scale * .6) + .2 < p.d) continue;
         const size = enemyScale(obj);
@@ -1361,6 +1385,24 @@
       }
     }
 
+    function lobbyRing() {
+      const lb = world.lobby;
+      if (!lb || Math.hypot(player.x - lb.x, player.y - lb.y) > 22) return;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const pts = Array.from({length: 49}, (_, i) => {
+        const a = i * Math.PI / 24;
+        return onGround(lb.x + Math.cos(a) * lb.radius, lb.y + Math.sin(a) * lb.radius, .04);
+      });
+      trail(pts, game.leftLobby ? "#7ae6d4" : "#ffd86b", 2.6, .68 + .18 * Math.sin(game.time * 3));
+      const inner = Array.from({length: 33}, (_, i) => {
+        const a = i * Math.PI / 16;
+        return onGround(lb.x + Math.cos(a) * 1.15, lb.y + Math.sin(a) * 1.15, .04);
+      });
+      trail(inner, "#ffeb9a", 1.8, .55);
+      ctx.restore();
+    }
+
     function combatLights() {
       ctx.save();
       ctx.globalCompositeOperation="lighter";
@@ -1454,6 +1496,7 @@
         }
       }
       sigils();
+      lobbyRing();
       combatLights();
       playerSkillEffects();
       eruptions();

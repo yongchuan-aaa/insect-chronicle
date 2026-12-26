@@ -68,8 +68,15 @@ progress::-moz-progress-bar { background: #b7d875; border-radius: 12px; }
 .crosshair i { width: 3px; height: 3px; border-radius: 50%; background: #fff7cc; }
 .crosshair.in-reach { border-color: #e9a77c; color: #f5aa78; }
 .scene-bottom { position: absolute; bottom: 17px; inset-inline: 17px; display: flex; align-items: end; justify-content: space-between; gap: 10px; pointer-events: none; }
-.player-vitals { width: min(40%, 248px); display: grid; padding: 8px 10px 9px; gap: 7px; border: 1px solid #74855d82; border-radius: 7px; background: #131d15df; }
-.player-vitals > span { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px; }
+.player-vitals { width: min(44%, 272px); display: grid; padding: 8px 10px 9px; gap: 7px; border: 1px solid #74855d82; border-radius: 7px; background: #131d15df; }
+.hero-header { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.avatar-button { padding: 0; border: 0; background: none; border-radius: 50%; cursor: pointer; pointer-events: auto; display: inline-flex; line-height: 0; }
+.avatar-button[aria-pressed="true"] .hero-avatar { border-color: #ffe89a; box-shadow: 0 0 0 2px #ffe89a66, 0 2px 10px #070c08d0; }
+.hero-avatar { width: 44px; height: 44px; flex: none; border-radius: 50%; object-fit: cover; object-position: center 22%; border: 2px solid #d5b468; box-shadow: 0 2px 8px #070c08b8, 0 0 0 1px #243123; background: #1c281e; transition: border-color .15s, box-shadow .15s; }
+.hero-avatar-lg { width: 58px; height: 58px; }
+.bag-hero { display: flex; align-items: center; gap: 12px; }
+.hero-meta { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.hero-meta > span { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px; }
 .player-vitals strong { font-size: 13px; }
 .player-vitals small { color: var(--green); font-size: 11px; }
 .player-vitals b { color: #e1e7cd; font: 600 11px/1 Consolas, monospace; }
@@ -304,3 +311,60 @@ dialog::backdrop { background: #070d09cb; backdrop-filter: blur(4px); }
   .ability-bar button {min-height:28px;padding:3px 4px;font-size:11px;}
   .ability-bar kbd {margin-right:2px;padding-inline:2px;}
 }
+
+/* Raid HUD, Lobby Shop, 5-Tier Rarities, and 3-Tier Chest Legend */
+.raid-hud { gap: 10px; flex-wrap: wrap; }
+.raid-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 6px; border: 1px solid #596949; background: #141e16; font: 700 13px/1.2 Consolas, monospace; white-space: nowrap; }
+.coins-pill { border-color: #9e823b; color: #ffe082; background: #221d10; }
+.timer-pill { border-color: #4d786a; color: #b5f0de; }
+.timer-pill.urgent { border-color: #dd6353; color: #ff9c8c; background: #361714; animation: timerPulse 1s infinite; }
+@keyframes timerPulse { 0%,100% { opacity: 1; } 50% { opacity: .68; } }
+.shop-button { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 6px 11px; border-radius: 6px; border: 1px solid #c9a148; background: linear-gradient(180deg, #3c3116, #262010); color: #ffe79e; font-weight: 700; font-size: 13px; cursor: pointer; }
+.shop-button:hover { border-color: #ffe28a; background: #493b1a; }
+.shop-button.locked, .shop-shortcut.locked { border-color: #4c594a; background: #18211a; color: #a8b7a2; }
+.shop-shortcut.in-lobby { border-color: #d6ad52; color: #ffe69b; background: #2c2412eb; }
+.key-lobby { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #ffd86b; background: #366858; }
+.key-chest-wood { display: inline-block; width: 9px; height: 9px; background: #b6834e; border: 1px solid #f0cba0; }
+.key-chest-silver { display: inline-block; width: 9px; height: 9px; background: #b4c8d8; border: 1px solid #eef6ff; }
+.key-chest-gold { display: inline-block; width: 9px; height: 9px; background: #ffd154; border: 1px solid #fff4bf; }
+.rarity-legend { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.r-tag { display: inline-block; font: 700 11px/1.15 system-ui; font-style: normal; padding: 2px 6px; border-radius: 4px; border: 1px solid currentColor; background: #101712; }
+.rarity-0 { color: #67dd7e; }
+.rarity-1 { color: #5cb8ff; }
+.rarity-2 { color: #c985ff; }
+.rarity-3 { color: #ffd154; }
+.rarity-4 { color: #ff6464; }
+.shop-dialog { max-width: 820px; width: min(94vw, 820px); }
+.shop-coins { color: #ffe082; font: 700 15px/1 Consolas, monospace; margin-left: 8px; }
+.shop-banner { margin: 8px 0 12px; padding: 8px 11px; border-radius: 6px; border: 1px solid #6b7e53; background: #19261b; color: #d8e9c4; font-size: 13px; }
+.shop-banner.locked { border-color: #a96954; background: #2c1c17; color: #ffc5ae; }
+.shop-section { margin-top: 12px; }
+.shop-sec-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.shop-sec-head h3 { margin: 0; font-size: 14px; color: #e2edd4; }
+.shop-rule-hint { font-size: 12px; color: #aebfa5; }
+.shop-sell-grid, .shop-buy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 7px; }
+.shop-card { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; padding: 8px 9px; border-radius: 7px; border: 1px solid #3c4d3e; background: #141e17; }
+.shop-card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.shop-card-name { font-size: 13px; font-weight: 700; }
+.shop-card-meta { font-size: 11px; color: #bdccb3; }
+.shop-card-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 2px; }
+.shop-price { color: #ffe082; font: 700 12px/1 Consolas, monospace; }
+.shop-card button { min-height: 28px; padding: 4px 8px; font-size: 12px; }
+.roster li.undiscovered button { opacity: .62; }
+
+/* Vertical auto-lock reticle & Save/Load Dialog */
+.crosshair.v-locked { border-color: #9ff0a8; box-shadow: 0 0 10px #67dd7e88; }
+.crosshair.v-locked::before, .crosshair.v-locked::after { content: ""; position: absolute; left: 50%; width: 10px; height: 2px; transform: translateX(-50%); background: #9ff0a8; }
+.crosshair.v-locked::before { top: -6px; }
+.crosshair.v-locked::after { bottom: -6px; }
+.save-dialog { max-width: 680px; width: min(94vw, 680px); }
+.save-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+.save-slots { display: grid; gap: 9px; }
+.save-slot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid #445744; background: #141e17; }
+.save-slot.empty { border-style: dashed; border-color: #364538; opacity: .88; }
+.save-slot-info { display: grid; gap: 3px; min-width: 0; }
+.save-slot-title { font-size: 14px; font-weight: 700; color: #e8f1d8; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.save-slot-time { font: 500 11px/1 Consolas, monospace; color: #9eb399; }
+.save-slot-meta { font-size: 12px; color: #c8d7bb; }
+.save-slot-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.save-slot-actions button { min-height: 30px; padding: 4px 10px; font-size: 12px; }

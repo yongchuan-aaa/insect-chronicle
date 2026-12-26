@@ -170,30 +170,43 @@
     return regions[groupFor(cleared)].entry.slice(0, 2);
   }
 
-  // Pick distinct wilderness districts without replacement. The save seed
-  // keeps both chest locations and their rewards stable across visits.
+  const lobby = { x: regions[0].entry[0], y: regions[0].entry[1], radius: 4.8 };
+  const chestTiers = [
+    { key: "wood", label: "木宝箱", color: "#b6834e", maxRarity: 0 },
+    { key: "silver", label: "银宝箱", color: "#b4c8d8", maxRarity: 1 },
+    { key: "gold", label: "金宝箱", color: "#ffd154", maxRarity: 2 },
+  ];
+
+  // Pick distinct wilderness districts without replacement. Each chest has a fixed
+  // tier from Wood -> Silver -> Gold, and chests can yield at most Purple treasures.
   function placeChests(seed) {
     const random = () => {
       seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
     };
+    // 4 chests near the 4 regional bosses: 2 Silver, 2 Gold
+    const bossChestTiers = ["silver", "silver", "gold", "gold"];
     const list = arenas.slice(0,4).map((room,id) => {
       const [x,y] = center(room);
-      return {id,x:x+1.5,y:y-4.2,biome:room.biome,stage:room.stage};
+      return {id,x:x+1.5,y:y-4.2,biome:room.biome,stage:room.stage,tier:bossChestTiers[id]};
     });
+    // 5 wilderness chests: 3 Wood, 1 Silver, 1 Gold (total 9 chests: 3 Wood, 3 Silver, 3 Gold)
+    const wildTiers = ["wood", "wood", "wood", "silver", "gold"];
     const pool = districts.filter(room => room.stage === undefined);
-    while (list.length < 8) {
+    while (list.length < 9 && pool.length) {
       const room = pool.splice(Math.floor(random()*pool.length),1)[0];
       const id = list.length;
       const biome = room.biome;
       const stage = [1,4,7,11,13][biome];
+      const tier = wildTiers[id - 4] ?? "wood";
       const offset = Math.floor(random()*room.w*room.h);
       for (let i=0;i<room.w*room.h;i++) {
         const cell = (offset+i)%(room.w*room.h);
         const x = room.x+cell%room.w+.5, y = room.y+Math.floor(cell/room.w)+.5;
         if (!inside(room,x,y,2) || !originalFree(x,y,1) || !free(x,y,1) ||
+            Math.hypot(x-lobby.x,y-lobby.y) < 7 ||
             seededDecor.some(o=>Math.abs(o.x-x)<1.2 && Math.abs(o.y-y)<1.2)) continue;
-        list.push({id,x,y,biome,stage});
+        list.push({id,x,y,biome,stage,tier});
         break;
       }
     }
@@ -546,7 +559,7 @@
   }
   mushrooms.splice(0,mushrooms.length,...mushrooms.filter(entry=>!entry.hidden));
 
-  const World = {mapVersion,width,height,regions,districts,arenas,arenaFor,districtFor,districtAt,inside,
+  const World = {mapVersion,width,height,lobby,chestTiers,regions,districts,arenas,arenaFor,districtFor,districtAt,inside,
     spots,groupFor,tile,rockTile,free,nearbyLand,surface,surfaceAt,surfaces,shoreDepth,bridges,bridgeAxes,move,sight,path,route,decor,biomes,relocate,spread,placeChests,rises,elevation,mushrooms};
   if (typeof module !== "undefined") module.exports = World;
   else window.InsectWorld = World;

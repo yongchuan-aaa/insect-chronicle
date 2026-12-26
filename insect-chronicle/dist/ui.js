@@ -11,25 +11,56 @@
   const meleeButton = $("use-melee");
   const rangedButton = $("use-ranged");
   const legacyKey = "insect-chronicle-progress-v1";
-  const saveKey = "insect-chronicle-save-v6";
-  const previousKeys = ["insect-chronicle-save-v5","insect-chronicle-save-v4","insect-chronicle-save-v3","insect-chronicle-save-v2"];
+  const saveKey = "insect-chronicle-raid-v1";
+  const previousKeys = [];
   const soundKey = "insect-chronicle-sound-v1";
   const read = (key) => {
     try { return localStorage.getItem(key); } catch { return null; }
   };
   const save = (key, value) => {
-    try { localStorage.setItem(key, String(value)); } catch {
+    try { localStorage.setItem(key, String(value)); return true; } catch {
       $("save-status").textContent = "进度仅保留在当前页面";
+      return false;
     }
   };
+  const removeKey = (key) => {
+    try { localStorage.removeItem(key); } catch {}
+  };
+  const manualSlotKeys = ["insect-chronicle-raid-slot-1", "insect-chronicle-raid-slot-2", "insect-chronicle-raid-slot-3"];
+  function parseRecord(raw) {
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return null;
+      if (parsed.data && typeof parsed.data === "object") return parsed;
+      return { savedAt: parsed.savedAt || 0, data: parsed };
+    } catch { return null; }
+  }
+  function makeRecord(state) {
+    const snap = Game.snapshot(state);
+    const zone = Game.isInLobby(state) ? "开局大厅" : World.districtAt(state.player.x, state.player.y).name;
+    return {
+      savedAt: Date.now(),
+      summary: {
+        zone,
+        coins: state.coins,
+        totalVal: Game.totalTreasureValue(state),
+        raidTarget: state.raidTarget,
+        raidRemaining: state.raidRemaining,
+        leftLobby: state.leftLobby,
+        raidWon: state.raidWon,
+        opened: state.opened.length,
+        chests: state.chests.length,
+        hp: state.hp,
+        maxHp: state.maxHp,
+      },
+      data: snap,
+    };
+  }
   function readProgress() {
     for (const key of [saveKey, ...previousKeys]) {
-      try {
-        const data = JSON.parse(read(key));
-        if (data && typeof data === "object") return data;
-      } catch {
-        // An unreadable save can fall back to the previous format.
-      }
+      const rec = parseRecord(read(key));
+      if (rec?.data) return rec.data;
     }
     return Number(read(legacyKey));
   }
@@ -44,7 +75,7 @@
     if (!dirty && remaining === boostAtSave) return;
     dirty = false;
     boostAtSave = remaining;
-    save(saveKey, JSON.stringify(Game.snapshot(game)));
+    save(saveKey, JSON.stringify(makeRecord(game)));
   }
   function storeProgress(immediate = false) {
     dirty = true;
@@ -96,7 +127,7 @@
     el.style.setProperty("--sy", `${Math.floor(index / 4) * 100 / 3}%`);
   };
   const number = n => String(n).padStart(2, "0");
-  const isModal = () => finaleUntil>0 || $("bag-dialog").open || $("help-dialog").open ||
+  const isModal = () => finaleUntil>0 || $("bag-dialog").open || $("shop-dialog")?.open || $("save-dialog")?.open || $("help-dialog").open ||
     $("reset-dialog").open || !$("end-screen").hidden;
 
   function audioEvent(type) {
@@ -123,25 +154,71 @@
     }
   }
 
-  function jump(zone) {
+  const formatCoins = n => Math.floor(n).toLocaleString();
+  const formatTime = sec => {
+    const s = Math.max(0, Math.ceil(sec));
+    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  };
+  const chestTierInfo = tier => World.chestTiers.find(t => t.key === tier) ?? World.chestTiers[0];
+
+  function jump(zone, point) {
     if (isModal() || !zone) return;
+    if (point && distance(point, World.lobby) <= World.lobby.radius + 4) {
+      goLobby();
+      return;
+    }
+    const tx = point ? point.x : zone.x + zone.w / 2;
+    const ty = point ? point.y : zone.y + zone.h / 2;
+    if (!Game.isExplored(game, tx, ty)) {
+      notice = "该区域尚在黑幕迷雾中，请步行探索揭开地图";
+      messageUntil = game.time + 2.2;
+      return;
+    }
     if (!Game.travel(game,zone)) {
       notice = game.hp ? "落点附近有敌人，请稍后再试" : "先使用恢复物品";
     } else {
+      if (!Game.isInLobby(game) && !game.leftLobby) {
+        game.leftLobby = true;
+        notice = "已离开开局大厅 · 8 分钟摸金倒计时开始！随时可回大厅买卖装备与宝物";
+      } else {
+        notice = "已抵达 · " + zone.name;
+      }
+      Game.revealFog(game, game.player.x, game.player.y, 13);
       clearInput();
       releasePointer();
       syncProgress();
       storeProgress();
       audioEvent("click");
-      notice = "已抵达 · "+zone.name;
       scene.scrollIntoView({block:"nearest"});
       scene.focus({preventScroll:true});
     }
-    messageUntil = game.time + 1.65;
+    messageUntil = game.time + 2.0;
+  }
+
+  function goLobby() {
+    if (isModal()) return;
+    if (Game.isInLobby(game)) {
+      toggleShop();
+      return;
+    }
+    if (!Game.returnToLobby(game)) {
+      notice = "当前无法返回大厅";
+      messageUntil = game.time + 1.8;
+      return;
+    }
+    clearInput();
+    releasePointer();
+    syncProgress();
+    storeProgress();
+    audioEvent("click");
+    notice = "已返回开局大厅 · 按 G 可购买装备与出售宝物";
+    messageUntil = game.time + 3.2;
+    scene.focus({ preventScroll: true });
   }
 
   const roster = World.arenas.map(room => {
     const stage=stages[room.stage];
+    const drop = Gear.item(Gear.bossTreasures[room.biome]);
     const tile = document.createElement("li");
     tile.className = stage.final ? "boss final" : stage.boss ? "boss" : "";
     const icon = document.createElement("span");
@@ -150,38 +227,61 @@
     changeSprite(icon, stage.sprite);
     const label = document.createElement("span");
     label.className = "tile-name";
-    label.textContent = stage.name;
+    label.textContent = `${stage.name} · ${drop.rarityLabel}宝`;
+    label.style.color = drop.color;
     const button = document.createElement("button");
     button.type = "button";
-    button.title = "传送至"+room.name;
+    button.title = `${stage.name}掉落 [${drop.rarityLabel}]${drop.name}（¥${formatCoins(drop.value)}）`;
     button.append(icon,label);
     button.addEventListener("click",()=>jump(room));
     tile.append(button);
     $("roster").append(tile);
-    return {tile,room,stage};
+    return {tile,room,stage,drop};
   });
 
   let currentZone;
   function syncProgress() {
     $("perspective").setAttribute("aria-pressed", String(game.thirdPerson));
     currentZone = World.districtAt(game.player.x,game.player.y);
-    const boss = Game.bossTarget(game);
-    const wins = World.arenas.filter(room=>Game.completed(game,room.stage)).length;
-    $("progress").value = wins;
-    show($("progress-text"), wins+" / 5");
+    const totalVal = Game.totalTreasureValue(game);
+    $("progress").max = game.raidTarget;
+    $("progress").value = Math.min(game.raidTarget, totalVal);
+    show($("progress-text"), `${formatCoins(totalVal)} / ${formatCoins(game.raidTarget)}`);
+    show($("coins-text"), formatCoins(game.coins));
     show($("panel-stage"), "宝箱 "+game.opened.length+" / "+game.chests.length);
-    show($("objective-label"), boss ? (boss.final ? "最终首领" : "区域首领")+" · "+(boss.zone.biome+1)+" 阶" : "远征完成");
-    show($("enemy-name"), boss?.name ?? "幽林已通关");
-    show($("objective-region"), boss?.zone.name ?? "自由探索所有区域");
-    show($("enemy-copy"),boss ? `生命 ${boss.maxHp} · 攻击 ${boss.atk} · ${Game.signatures[boss.zone.biome][0]}` : "所有首领均已击败。");
-    changeSprite($("enemy-portrait"), boss?.sprite ?? 15);
+    const inLobby = Game.isInLobby(game);
+    const discoveredBoss = game.enemies.find(e => e.boss && Game.isExplored(game, e.x, e.y));
+    if (inLobby) {
+      show($("objective-label"), game.leftLobby ? "开局大厅 · 交易点" : "开局大厅 · 备战阶段");
+      show($("enemy-name"), "按 G 买卖装备与宝物");
+      show($("objective-region"), `当前钱币 ¥${formatCoins(game.coins)} · 背包宝物 ¥${formatCoins(Gear.heldTreasureValue(game))}`);
+      show($("enemy-copy"), game.leftLobby
+        ? "已回到开局大厅：可随时出售宝物换钱、购买更强装备并免费修理。"
+        : "你拥有 10 万开局钱币！在大厅可随时买卖装备与宝物，走出大厅即启动 8 分钟倒计时。");
+      changeSprite($("enemy-portrait"), 9);
+    } else if (discoveredBoss) {
+      const bDrop = Gear.item(Gear.bossTreasures[discoveredBoss.zone.biome]);
+      show($("objective-label"), `已发现首领 · 掉落${bDrop.rarityLabel}宝`);
+      show($("enemy-name"), discoveredBoss.name);
+      show($("objective-region"), `${discoveredBoss.zone.name} · 掉落 ${bDrop.name}（¥${formatCoins(bDrop.value)}）`);
+      show($("enemy-copy"), `生命 ${discoveredBoss.maxHp} · 攻击 ${discoveredBoss.atk} · ${Game.signatures[discoveredBoss.zone.biome][0]}`);
+      changeSprite($("enemy-portrait"), discoveredBoss.sprite);
+    } else {
+      show($("objective-label"), "迷雾摸金探索中");
+      show($("enemy-name"), "搜寻宝箱与首领");
+      show($("objective-region"), `${currentZone.name} · 背包宝物 ¥${formatCoins(Gear.heldTreasureValue(game))}`);
+      show($("enemy-copy"), "木箱出绿宝、银箱出蓝宝、金箱出紫宝；小怪不掉宝物，击败首领必掉金/红高价宝物！");
+      changeSprite($("enemy-portrait"), 9);
+    }
     show($("level"), `Lv.${game.cleared + 1}`);
     $("health").max = game.maxHp;
-    roster.forEach(({tile,room,stage}) => {
+    roster.forEach(({tile,room,stage,drop}) => {
       const cleared = Game.completed(game,room.stage);
+      const discovered = Game.isExplored(game, room.x + room.w / 2, room.y + room.h / 2);
       tile.classList.toggle("active", room === currentZone);
       tile.classList.toggle("cleared", cleared);
-      tile.firstChild.setAttribute("aria-label", `传送至${room.name} · ${stage.name}${cleared ? "，已击败" : ""}`);
+      tile.classList.toggle("undiscovered", !discovered && !cleared);
+      tile.firstChild.setAttribute("aria-label", `${stage.name}，掉落${drop.rarityLabel}阶宝物${drop.name}${cleared ? "，已击败" : discovered ? "，已探索" : "，未探索"}`);
     });
     lastMap = lastHud = -Infinity;
     needsPaint = true;
@@ -198,17 +298,28 @@
   mapBase.width = map.width;
   mapBase.height = map.height;
   const base = mapBase.getContext("2d");
-  function mapZone(event) {
+  const fogCanvas = document.createElement("canvas");
+  fogCanvas.width = Game.fogWidth;
+  fogCanvas.height = Game.fogHeight;
+  const fogCtx = fogCanvas.getContext("2d");
+  let renderedFogVersion = -1;
+
+  function mapPoint(event) {
     const rect = map.getBoundingClientRect();
     const x = (event.clientX-rect.left)/rect.width*World.width;
     const y = (event.clientY-rect.top)/rect.height*World.height;
-    return World.surfaceAt(x,y)===World.surface.water ? null : World.districtAt(x,y);
+    return { x, y, zone: World.surfaceAt(x,y)===World.surface.water ? null : World.districtAt(x,y) };
   }
-  map.addEventListener("click",event=>jump(mapZone(event)));
+  map.addEventListener("click",event=>{
+    const pt = mapPoint(event);
+    jump(pt.zone, pt);
+  });
   map.addEventListener("pointermove",event=>{
-    const zone = mapZone(event);
-    map.title = zone ? "传送至"+zone.name : "";
-    map.style.cursor = zone ? "pointer" : "default";
+    const pt = mapPoint(event);
+    const nearLobby = distance(pt, World.lobby) <= World.lobby.radius + 4;
+    const explored = nearLobby || Game.isExplored(game, pt.x, pt.y);
+    map.title = nearLobby ? "返回开局大厅" : !explored ? "未探索区域（黑幕）" : pt.zone ? "传送至" + pt.zone.name : "";
+    map.style.cursor = (nearLobby || (explored && pt.zone)) ? "pointer" : "default";
   });
   let painted = false;
   let navigation = null;
@@ -218,21 +329,25 @@
     [surfaces.water]:"#2b667e",[surfaces.bridge]:"#d9a669"};
 
   function updateNavigation(timestamp) {
-    const boss = Game.bossTarget(game);
-    if (!boss) {
+    // Only navigate to already-discovered Bosses, OR guide player back to Opening Lobby when carrying treasures!
+    const discovered = game.enemies.filter(e => e.boss && Game.isExplored(game, e.x, e.y));
+    const boss = discovered.sort((a, b) => distance(game.player, a) - distance(game.player, b))[0] ?? null;
+    const wantLobby = !boss && !Game.isInLobby(game) && Gear.heldTreasureValue(game) > 0;
+    if (!boss && !wantLobby) {
       navigation = null;
       return;
     }
     const {player, cleared} = game;
-    const goal = {x: boss.x, y: boss.y};
+    const goal = boss ? {x: boss.x, y: boss.y} : {x: World.lobby.x, y: World.lobby.y};
+    const label = boss ? boss.name : "开局大厅（卖宝）";
     const last = navigation;
-    if (last?.boss === boss && timestamp - last.checked < 175 &&
+    if (last?.label === label && timestamp - last.checked < 175 &&
         distance(player, last.start) < .38 && distance(goal, last.goal) < .38) return;
     const start = {x:player.x, y:player.y};
     const route = World.route(start, goal, cleared);
     let length = 0;
     for (let i = 0; i < route.length; i++) length += distance(i ? route[i - 1] : start, route[i]);
-    navigation = {boss, start, goal, route, length, checked: timestamp};
+    navigation = {boss, label, start, goal, route, length, checked: timestamp};
   }
 
   function updateMap() {
@@ -262,16 +377,6 @@
         base.arc(rise.x*cell,rise.y*cell,rise.radius*cell*.57,0,Math.PI*2);
         base.stroke();
       }
-      base.textAlign = "center";
-      base.font = 'bold 20px "PingFang SC", "Microsoft YaHei", system-ui';
-      for (const room of World.arenas) {
-        const x=(room.x+room.w/2)*cell, y=(room.y+room.h/2)*cell+31;
-        base.lineWidth=4;
-        base.strokeStyle="#18251e";
-        base.strokeText(stages[room.stage].name,x,y);
-        base.fillStyle="#ffebb7";
-        base.fillText(stages[room.stage].name,x,y);
-      }
       base.fillStyle = "#9ee6da";
       for (const region of World.regions) {
         base.fillRect(region.entry[0]*cell-3,region.entry[1]*cell-3,6,6);
@@ -279,23 +384,51 @@
       base.globalAlpha = 1;
     }
     pen.drawImage(mapBase, 0, 0);
-    if (navigation) {
-      const {route} = navigation;
-      if (route.length) {
-        pen.beginPath();
-        pen.moveTo(player.x * cell, player.y * cell);
-        for (const point of route) pen.lineTo(point.x * cell, point.y * cell);
-        pen.strokeStyle = "#161d16";
-        pen.lineWidth = 7;
-        pen.lineJoin = pen.lineCap = "round";
-        pen.stroke();
-        pen.strokeStyle = "#ffce77";
-        pen.lineWidth = 3.5;
-        pen.stroke();
-      }
+    // Draw opening lobby sanctuary ring
+    pen.save();
+    pen.beginPath();
+    pen.arc(World.lobby.x * cell, World.lobby.y * cell, World.lobby.radius * cell, 0, Math.PI * 2);
+    pen.fillStyle = "rgba(255,216,107,.24)";
+    pen.fill();
+    pen.strokeStyle = "#ffd86b";
+    pen.lineWidth = 2.4;
+    pen.stroke();
+    pen.textAlign = "center";
+    pen.font = 'bold 16px "PingFang SC", "Microsoft YaHei", system-ui';
+    pen.lineWidth = 3.5;
+    pen.strokeStyle = "#121a12";
+    pen.strokeText("大厅", World.lobby.x * cell, World.lobby.y * cell - World.lobby.radius * cell - 4);
+    pen.fillStyle = "#ffe698";
+    pen.fillText("大厅", World.lobby.x * cell, World.lobby.y * cell - World.lobby.radius * cell - 4);
+    pen.restore();
+
+    if (navigation?.route.length) {
+      pen.beginPath();
+      pen.moveTo(player.x * cell, player.y * cell);
+      for (const point of navigation.route) pen.lineTo(point.x * cell, point.y * cell);
+      pen.strokeStyle = "#161d16";
+      pen.lineWidth = 6;
+      pen.lineJoin = pen.lineCap = "round";
+      pen.stroke();
+      pen.strokeStyle = navigation.boss ? "#ffce77" : "#7de8d5";
+      pen.lineWidth = 3;
+      pen.stroke();
     }
+
+    // Draw ONLY discovered unopened chests (color-coded Wood / Silver / Gold!)
+    for (const chest of game.chests) {
+      if (game.opened.includes(chest.id) || !Game.isExplored(game, chest.x, chest.y)) continue;
+      const info = chestTierInfo(chest.tier);
+      pen.fillStyle = info.color;
+      pen.strokeStyle = "#18130a";
+      pen.lineWidth = 1.6;
+      pen.fillRect(chest.x * cell - 4, chest.y * cell - 4, 8, 8);
+      pen.strokeRect(chest.x * cell - 4, chest.y * cell - 4, 8, 8);
+    }
+
+    // Draw ONLY discovered Bosses & their labels
     for (const boss of game.enemies) {
-      if (!boss.boss) continue;
+      if (!boss.boss || !Game.isExplored(game, boss.x, boss.y)) continue;
       pen.save();
       pen.translate(boss.x * cell, boss.y * cell);
       pen.rotate(Math.PI / 4);
@@ -305,7 +438,38 @@
       pen.fillRect(-6,-6,12,12);
       pen.strokeRect(-6,-6,12,12);
       pen.restore();
+      pen.save();
+      pen.textAlign = "center";
+      pen.font = 'bold 18px "PingFang SC", "Microsoft YaHei", system-ui';
+      pen.lineWidth = 4;
+      pen.strokeStyle = "#161d16";
+      pen.strokeText(boss.name, boss.x * cell, boss.y * cell + 24);
+      pen.fillStyle = "#ffebb7";
+      pen.fillText(boss.name, boss.x * cell, boss.y * cell + 24);
+      pen.restore();
     }
+
+    // Overlay pitch-black fog of war over ALL unexplored cells!
+    if (renderedFogVersion !== game.fogVersion) {
+      renderedFogVersion = game.fogVersion;
+      const img = fogCtx.createImageData(Game.fogWidth, Game.fogHeight);
+      const data = img.data;
+      for (let i = 0; i < game.fog.length; i++) {
+        if (!game.fog[i]) {
+          data[i*4] = 7;
+          data[i*4+1] = 10;
+          data[i*4+2] = 8;
+          data[i*4+3] = 255;
+        }
+      }
+      fogCtx.putImageData(img, 0, 0);
+    }
+    pen.save();
+    pen.imageSmoothingEnabled = true;
+    pen.drawImage(fogCanvas, 0, 0, map.width, map.height);
+    pen.restore();
+
+    // Draw player arrow on top
     pen.save();
     pen.translate(player.x * cell, player.y * cell);
     pen.rotate(player.angle);
@@ -363,7 +527,9 @@
     scope.fill();
 
     const directions = new Map();
-    const boss = Game.bossTarget(game);
+    // Only show a Boss diamond on radar if the Boss is nearby (within radarRange) OR already discovered on map!
+    const nearbyBoss = enemies.find(e => e.boss && (distance(player, e) <= radarRange || Game.isExplored(game, e.x, e.y)));
+    const boss = nearbyBoss ?? null;
     const mark = (enemy,minRadius) => {
       const angle = angleDelta(angleTo(player,enemy),player.angle);
       const range = distance(player,enemy);
@@ -435,7 +601,19 @@
     const boss = navigation?.boss;
     const aimed = Game.target(game, true);
     const engaged = aimed ?? enemies.find(e=>e.engaged && e.zone===currentZone && e.boss) ?? enemies.find(e=>e.engaged && e.zone===currentZone);
-    show($("location"),World.districtAt(player.x,player.y).name);
+    const inLobby = Game.isInLobby(game);
+    const totalVal = Game.totalTreasureValue(game);
+    show($("coins-text"), formatCoins(game.coins));
+    $("progress").max = game.raidTarget;
+    $("progress").value = Math.min(game.raidTarget, totalVal);
+    show($("progress-text"), `${formatCoins(totalVal)} / ${formatCoins(game.raidTarget)}`);
+    show($("raid-timer"), game.raidWon ? "目标达成" : !game.leftLobby ? "大厅备战" : formatTime(game.raidRemaining));
+    $("timer-pill").classList.toggle("urgent", game.leftLobby && !game.raidWon && game.raidRemaining <= 60);
+    $("shop-toggle").classList.toggle("locked", !inLobby);
+    $("scene-shop").classList.toggle("in-lobby", inLobby);
+    $("scene-shop").classList.toggle("locked", !inLobby);
+    $("return-lobby").hidden = inLobby;
+    show($("location"), inLobby ? "开局大厅 · 蜜露林" : World.districtAt(player.x,player.y).name);
     const height = World.elevation(player.x, player.y);
     const land = World.surfaceAt(player.x,player.y);
     const terrain = land===surfaces.bridge ? "木桥" :
@@ -469,9 +647,9 @@
     rangedButton.title = bow ? `${bow.name} · 耐久 ${Gear.durability(bow,game.condition)}/${Gear.maxCondition(bow)}` : "请先在背包装备弓";
     rangedButton.classList.toggle("broken",Boolean(bow && !Gear.usable(bow,game.condition)));
     show($("health-label"), `${game.hp} / ${game.maxHp}`);
-    $("waypoint").hidden = !boss;
-    if (boss) {
-      show($("waypoint-name"), boss.name);
+    $("waypoint").hidden = !navigation;
+    if (navigation) {
+      show($("waypoint-name"), navigation.label);
       const next = navigation.route[0];
       $("waypoint-arrow").hidden = !next;
       if (next) {
@@ -483,6 +661,9 @@
         show($("waypoint-detail"), "正在寻找可通行路线");
       }
     }
+    $("hero-avatar")?.setAttribute("aria-pressed", String(Boolean(game.frontView)));
+    crosshair.hidden = Boolean(game.frontView);
+    crosshair.classList.toggle("v-locked", Boolean(game.verticalLock && !game.frontView));
     crosshair.classList.toggle("in-reach", Boolean(aimed));
     scene.parentElement.classList.toggle("fighting",Boolean(engaged || game.framing?.blend>.1));
     const warning = game.hazards.find(hazard=>World.inside(hazard.zone,player.x,player.y) && !hazard.hit) ??
@@ -494,14 +675,20 @@
     pickup.hidden = (!loot && !chest && !mushroom) || isModal();
     const item = Gear.item(loot?.id);
     const upgrade = Gear.upgradeHint(item,game.equipped,game.condition);
-    pickup.classList.toggle("upgrade",Boolean(upgrade || item?.relic));
-    const highlight = item?.relic ? `✦ 首领遗物${upgrade ? " · "+upgrade : ""}` : upgrade ? `▲ 可升级 · ${upgrade}` : "";
+    const isVal = Gear.isTreasure(item);
+    pickup.classList.toggle("upgrade",Boolean(upgrade || item?.relic || isVal));
+    const highlight = isVal ? `${item.icon} [${item.rarityLabel}宝物] 估价 ¥${formatCoins(item.value)}` :
+      item?.relic ? `✦ [${item.rarityLabel}] 首领遗物${upgrade ? " · "+upgrade : ""}` :
+      upgrade ? `▲ 可升级 · ${upgrade}` : "";
     $("pickup-upgrade").hidden = !highlight;
     if (highlight) show($("pickup-upgrade"),highlight);
     if (loot) {
       show($("pickup-label"), item.kind === "ammo" ? `拾取${item.name} +${loot.amount ?? item.amount}` : `拾取 ${item.name}`);
-    } else if (chest) show($("pickup-label"), "开启宝箱");
-    else if (mushroom) show($("pickup-label"),`采摘蜜露菇 · 回复 ${Gear.item(mushroom.mushroom).dose} 生命`);
+    } else if (chest) {
+      const info = chestTierInfo(chest.tier);
+      const maxR = Gear.rarityOf(info.maxRarity).label;
+      show($("pickup-label"), `开启${info.label}（${maxR}阶宝物）`);
+    } else if (mushroom) show($("pickup-label"),`采摘蜜露菇 · 回复 ${Gear.item(mushroom.mushroom).dose} 生命`);
     updateRadar();
     const wounded = game.hp === 0 && !game.dead;
     const medicine = game.bag.find(id=>Gear.healing(Gear.item(id)));
@@ -557,9 +744,11 @@
         return;
       }
       syncProgress();
-      notice = `宝箱已开启 · ${Gear.item(treasure.id).name}`;
-      messageUntil = game.time + 2.8;
+      const tItem = Gear.item(treasure.id);
+      notice = `宝箱已开启 · [${tItem.rarityLabel}] ${tItem.name}（¥${formatCoins(tItem.value)}）`;
+      messageUntil = game.time + 3.0;
       lastHud = -Infinity;
+      syncProgress();
       storeProgress();
       audioEvent("chest");
       return;
@@ -571,8 +760,14 @@
     else if (result === "full") notice = `${Gear.section(item).label}已满 · 物品仍在地上`;
     else {
       const upgrade = Gear.upgradeHint(item,game.equipped,game.condition);
-      notice = typeof result === "number" ? `补充 ${result} 支${Gear.arrowNames[item.element ?? "plain"]}` :
-        `已拾取 ${item.name}${upgrade ? ` · 可升级 ${upgrade}` : ""}`;
+      notice = Gear.isTreasure(item)
+        ? `获得 [${item.rarityLabel}宝物] ${item.name}（¥${formatCoins(item.value)}）· 回大厅可售`
+        : typeof result === "number" ? `补充 ${result} 支${Gear.arrowNames[item.element ?? "plain"]}`
+        : `已拾取 ${item.name}${upgrade ? ` · 可升级 ${upgrade}` : ""}`;
+      if (Gear.isTreasure(item)) {
+        Game.checkRaidGoal(game);
+        syncProgress();
+      }
       storeProgress();
       syncBagCount();
       audioEvent("pickup");
@@ -587,11 +782,14 @@
     const title = document.createElement("div");
     const name = document.createElement("strong");
     name.className = "item-name";
-    name.textContent = item ? `${item.icon} ${item.name}` : slot ? `${slot.icon} ${slot.label}` : "空格";
+    const rTag = item?.rarityLabel ? `[${item.rarityLabel}] ` : "";
+    name.textContent = item ? `${item.icon} ${rTag}${item.name}` : slot ? `${slot.icon} ${slot.label}` : "空格";
     if (item) name.style.setProperty("--item-color", item.color);
     const stat = document.createElement("small");
     stat.className = "item-stat";
-    if (item?.kind === "speed") {
+    if (Gear.isTreasure(item)) {
+      stat.textContent = `估价 ¥${formatCoins(item.value)} · ${item.desc}`;
+    } else if (item?.kind === "speed") {
       stat.textContent = `${speedText} · ${Gear.stimulant.duration} 秒`;
     } else {
       stat.textContent = item ? `${item.stat} +${item.amount}${item.slot==="shield" ? "%" : ""}` : "未装备";
@@ -643,7 +841,10 @@
       actions.append(button);
     };
     if (slot) add("卸下", "unequip");
-    else {
+    else if (Gear.isTreasure(item)) {
+      if (Game.canSell(game)) add(`卖出 ¥${formatCoins(item.value)}`, "sell");
+      add("放到地上", "drop");
+    } else {
       if (Gear.section(item).key === "potion") add(item.kind === "food" ? "食用" : "使用", "drink");
       else add("装备", "equip");
       add("放到地上", "drop");
@@ -727,7 +928,216 @@
       return group;
     }));
     const ammo = Gear.ammoTypes.map(type=>`${Gear.arrowNames[type]} ${Gear.ammoCount(game,type)}`).join(" · ");
-    show($("bag-stats"),`攻击 ${game.power}　格挡减伤 ${game.blockPercent}%　生命上限 ${game.maxHp}　${ammo}`);
+    show($("bag-stats"),`钱币 ¥${formatCoins(game.coins)}　背包宝物 ¥${formatCoins(Gear.heldTreasureValue(game))}　攻击 ${game.power}　格挡 ${game.blockPercent}%　生命 ${game.maxHp}　${ammo}`);
+  }
+
+  function renderShop() {
+    const inLobby = Game.isInLobby(game);
+    const canBuy = Game.canBuy(game);
+    const canSell = Game.canSell(game);
+    show($("shop-coins"), `💰 ¥${formatCoins(game.coins)}`);
+    const banner = $("shop-banner");
+    banner.classList.toggle("locked", !canBuy);
+    if (canBuy) {
+      show(banner, game.leftLobby
+        ? "当前位于开局大厅：可自由出售宝物换成钱币，也可随时购买更强装备与补给！"
+        : `当前位于开局大厅（备战阶段）：可购买装备与补给，也可出售宝物。走出大厅即开启 ${Math.round(game.raidDuration/60)} 分钟倒计时，随时可返回大厅继续买卖！`);
+    } else {
+      show(banner, "当前不在开局大厅：无法买卖装备或宝物。请先返回开局大厅（点击「返回大厅」或地图金色大厅标记）进行交易。");
+    }
+
+    // Sell Treasures Grid
+    const sellGrid = $("shop-sell-grid");
+    const bagTreasures = game.bag.map(id => Gear.item(id)).filter(Gear.isTreasure);
+    const sellAllBtn = $("sell-all");
+    const heldVal = Gear.heldTreasureValue(game);
+    sellAllBtn.disabled = !canSell || !bagTreasures.length;
+    show(sellAllBtn, bagTreasures.length ? `一键卖出全部宝物（+¥${formatCoins(heldVal)}）` : "暂无可售宝物");
+    if (!bagTreasures.length) {
+      const empty = document.createElement("p");
+      empty.className = "compartment-empty";
+      empty.textContent = "背包暂无宝物。去野外开木/银/金宝箱或击败 Boss 搜寻高价宝物吧！";
+      sellGrid.replaceChildren(empty);
+    } else {
+      sellGrid.replaceChildren(...bagTreasures.map(t => {
+        const card = document.createElement("div");
+        card.className = "shop-card";
+        card.style.borderColor = t.color + "77";
+        const top = document.createElement("div");
+        top.className = "shop-card-top";
+        const name = document.createElement("span");
+        name.className = "shop-card-name";
+        name.style.color = t.color;
+        name.textContent = `${t.icon} ${t.name}`;
+        const tag = document.createElement("span");
+        tag.className = `r-tag rarity-${t.rarity}`;
+        tag.textContent = `${t.rarityLabel}·${t.rarityTitle}`;
+        top.append(name, tag);
+        const meta = document.createElement("div");
+        meta.className = "shop-card-meta";
+        meta.textContent = t.desc;
+        const foot = document.createElement("div");
+        foot.className = "shop-card-foot";
+        const price = document.createElement("span");
+        price.className = "shop-price";
+        price.textContent = `+¥${formatCoins(t.value)}`;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "secondary";
+        btn.dataset.shopAction = "sell";
+        btn.dataset.id = t.id;
+        btn.disabled = !canSell;
+        btn.textContent = canSell ? "卖出" : "需回大厅";
+        foot.append(price, btn);
+        card.append(top, meta, foot);
+        return card;
+      }));
+    }
+
+    // Buy Gear Grid
+    const buyGrid = $("shop-buy-grid");
+    buyGrid.replaceChildren(...Gear.shopCatalog.map(entry => {
+      const data = Gear.item(entry.id);
+      const owned = !entry.consumable && (game.bag.includes(entry.id) || Object.values(game.equipped).includes(entry.id));
+      const card = document.createElement("div");
+      card.className = "shop-card";
+      card.style.borderColor = data.color + "66";
+      const top = document.createElement("div");
+      top.className = "shop-card-top";
+      const name = document.createElement("span");
+      name.className = "shop-card-name";
+      name.style.color = data.color;
+      name.textContent = `${data.icon} ${data.name}`;
+      const tag = document.createElement("span");
+      tag.className = `r-tag rarity-${data.rarity}`;
+      tag.textContent = data.rarityLabel;
+      top.append(name, tag);
+      const meta = document.createElement("div");
+      meta.className = "shop-card-meta";
+      if (data.kind === "speed") meta.textContent = `${speedText} · ${Gear.stimulant.duration} 秒`;
+      else if (data.kind === "ammo") meta.textContent = `补充 ${data.amount} 支${Gear.arrowNames[data.element]}`;
+      else {
+        const elText = data.element ? ` · ${Gear.elements[data.element].name}` : "";
+        meta.textContent = `${data.label} · ${data.stat} +${data.amount}${data.slot === "shield" ? "%" : ""}${elText}`;
+      }
+      const foot = document.createElement("div");
+      foot.className = "shop-card-foot";
+      const price = document.createElement("span");
+      price.className = "shop-price";
+      price.textContent = `¥${formatCoins(entry.price)}`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "secondary";
+      btn.dataset.shopAction = "buy";
+      btn.dataset.id = entry.id;
+      btn.disabled = !canBuy || owned || game.coins < entry.price;
+      btn.textContent = owned ? "已拥有" : !inLobby ? "需回大厅" : game.coins < entry.price ? "钱币不足" : "购买";
+      foot.append(price, btn);
+      card.append(top, meta, foot);
+      return card;
+    }));
+  }
+
+  function toggleShop() {
+    if (finaleUntil) return;
+    const dialog = $("shop-dialog");
+    if (dialog.open) { dialog.close(); return; }
+    if (document.querySelector("dialog[open]")) return;
+    clearInput();
+    releasePointer();
+    renderShop();
+    show($("shop-note"), Game.canBuy(game) ? "点击购买即可直接装备 · 准备就绪后走出金色大厅圈开始摸金" : "战斗已暂停");
+    dialog.showModal();
+  }
+
+  function formatStamp(ms) {
+    if (!ms) return "未知时间";
+    const d = new Date(ms);
+    const pad = n => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function describeRecord(rec) {
+    const s = rec.summary;
+    if (s) {
+      const timeText = s.raidWon ? "目标达成" : !s.leftLobby ? "大厅备战" : `剩余 ${formatTime(s.raidRemaining)}`;
+      return `${s.zone} · 💰¥${formatCoins(s.coins)} · 宝物 ¥${formatCoins(s.totalVal)}/${formatCoins(s.raidTarget)} · ${timeText} · 宝箱 ${s.opened}/${s.chests} · 生命 ${s.hp}/${s.maxHp}`;
+    }
+    const d = rec.data;
+    return `💰¥${formatCoins(d.coins ?? 100000)} · 已售 ¥${formatCoins(d.soldValue ?? 0)} · 生命 ${d.hp ?? 0}`;
+  }
+
+  function loadSaveRecord(rec, label) {
+    if (!rec?.data || typeof rec.data !== "object") return false;
+    game = Game.create(rec.data);
+    renderedFogVersion = -1;
+    finaleUntil = 0;
+    $("end-screen").hidden = true;
+    clearInput();
+    storeProgress(true);
+    syncProgress();
+    notice = `已读取${label}`;
+    messageUntil = game.time + 2.8;
+    audioEvent("click");
+    return true;
+  }
+
+  function renderSaves() {
+    const slotsEl = $("save-slots");
+    const defs = [
+      { key: saveKey, title: "自动存档", auto: true },
+      ...manualSlotKeys.map((key, i) => ({ key, title: `存档位 ${i + 1}`, auto: false })),
+    ];
+    slotsEl.replaceChildren(...defs.map(def => {
+      const rec = parseRecord(read(def.key));
+      const row = document.createElement("div");
+      row.className = `save-slot${rec ? "" : " empty"}`;
+      const info = document.createElement("div");
+      info.className = "save-slot-info";
+      const title = document.createElement("div");
+      title.className = "save-slot-title";
+      title.textContent = def.title;
+      const stamp = document.createElement("span");
+      stamp.className = "save-slot-time";
+      stamp.textContent = rec ? formatStamp(rec.savedAt) : "空槽位";
+      title.append(stamp);
+      const meta = document.createElement("div");
+      meta.className = "save-slot-meta";
+      meta.textContent = rec ? describeRecord(rec) : "点击右侧「保存」即可记录当前位置、装备、钱币、迷雾与倒计时。";
+      info.append(title, meta);
+
+      const actions = document.createElement("div");
+      actions.className = "save-slot-actions";
+      const addBtn = (text, action, cls = "secondary", disabled = false) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = cls;
+        b.dataset.saveAction = action;
+        b.dataset.key = def.key;
+        b.dataset.label = def.title;
+        b.disabled = disabled;
+        b.textContent = text;
+        actions.append(b);
+      };
+      if (!def.auto) addBtn("保存", "save", "primary");
+      addBtn("读取", "load", "secondary", !rec);
+      if (!def.auto && rec) addBtn("删除", "delete", "secondary");
+      row.append(info, actions);
+      return row;
+    }));
+  }
+
+  function toggleSave() {
+    if (finaleUntil) return;
+    const dialog = $("save-dialog");
+    if (dialog.open) { dialog.close(); return; }
+    if (document.querySelector("dialog[open]")) return;
+    clearInput();
+    releasePointer();
+    storeProgress(true);
+    renderSaves();
+    show($("save-note"), "战斗已暂停 · 支持 3 个手动存档位与本地 JSON 文件导入/导出");
+    dialog.showModal();
   }
 
   function toggleBag() {
@@ -753,6 +1163,10 @@
     if (action === "equip" && Gear.equip(game, id)) {
       if (item.slot === "weapon" || item.slot === "ranged") Game.selectWeapon(game, item.slot);
       note = `已装备 ${item.name}`;
+    }
+    if (action === "sell") {
+      const res = Game.sellTreasure(game, id);
+      note = res.ok ? `已卖出 ${res.item.name} · 获得 ¥${formatCoins(res.earned)}` : "仅在开局大厅内才能出售宝物";
     }
     if (action === "drop" && Game.dropLoot(game, id)) note = `已把 ${item.name} 放到地上`;
     if (action === "unequip") {
@@ -798,20 +1212,36 @@
     if (document.pointerLockElement === scene) document.exitPointerLock();
   }
 
-  function endScreen(victory) {
+  function endScreen(mode) {
     clearInput();
     releasePointer();
     $("end-screen").hidden = false;
-    show($("end-title"), victory ? "远征通关" : "骑士倒下了");
-    show($("end-copy"), victory ? "蝎子王已被击败！继续探索可拾取蝎尾毒刃，挑战其余敌人。" : "返回营地后仍是 0 生命，使用背包里的药水或拾取营地急救药。");
-    show($("resume"), victory ? "继续探索" : "返回营地");
+    const total = Game.totalTreasureValue(game);
+    if (mode === "victory") {
+      show($("end-title"), "摸金大成功！");
+      show($("end-copy"), `规定时间内宝物总价值达到 ¥${formatCoins(total)}（目标 ¥${formatCoins(game.raidTarget)}），当前持有钱币 ¥${formatCoins(game.coins)}，剩余时间 ${formatTime(game.raidRemaining)}！你可以继续探索搜宝，或开启新一局。`);
+      show($("resume"), "继续摸金");
+    } else if (mode === "timeout") {
+      show($("end-title"), "时间耗尽 · 摸金失败");
+      show($("end-copy"), `本局宝物总价值 ¥${formatCoins(total)}，未达到 ¥${formatCoins(game.raidTarget)} 目标。调整开局装备搭配再战一局吧！`);
+      show($("resume"), "开启新一局");
+    } else {
+      show($("end-title"), "探险阵亡 · 摸金失败");
+      show($("end-copy"), `你在幽林中倒下了（本局已搜集宝物 ¥${formatCoins(total)}）。点击重新返回开局大厅，带着 10 万钱币开启新一局！`);
+      show($("resume"), "开启新一局");
+    }
     $("resume").focus();
   }
 
   function eventQueue() {
     for (const event of game.events.splice(0)) {
       audioEvent(event.type);
-      if (["hit","block","skill","arrow","strike","break","respawn"].includes(event.type)) storeProgress();
+      if (["hit","block","skill","arrow","strike","break","respawn","leaveLobby"].includes(event.type)) storeProgress();
+      if (event.type === "leaveLobby") {
+        syncProgress();
+        notice = "已离开开局大厅 · 8 分钟摸金倒计时开始！随时可返回大厅买卖";
+        messageUntil = game.time + 4.2;
+      }
       if (event.type==="block") {
         notice=`盾牌格挡 · 受到 ${event.amount} 点伤害`;
         messageUntil=game.time+1.1;
@@ -831,23 +1261,31 @@
       if (event.type === "loot") {
         storeProgress();
         if (event.relic) syncProgress();
-        notice = event.relic && event.id ? `✦ 首领奖励 · ${Gear.item(event.id).name}` : `击败${event.name}${event.id ? " · 掉落 "+Gear.item(event.id).name : ""}`;
-        messageUntil = game.time + 2.9;
+        const dropItem = Gear.item(event.id);
+        notice = event.relic && dropItem ? `♛ 首领掉落 [${dropItem.rarityLabel}宝物] ${dropItem.name}（¥${formatCoins(dropItem.value)}）` :
+          `击败${event.name}${dropItem ? " · 掉落 " + dropItem.name : ""}`;
+        messageUntil = game.time + 3.2;
       }
-      if (event.type === "clear" || event.type === "victory") {
+      if (event.type === "clear") {
         storeProgress();
         syncProgress();
-        notice = event.relic ? `✦ 首领奖励 · ${Gear.item(event.relic).name}` :
-          `${event.name}已全部击败 · 升至 Lv.${game.cleared+1}`;
+        const dropItem = Gear.item(event.relic);
+        notice = dropItem ? `♛ 击败${event.name} · 掉落 [${dropItem.rarityLabel}] ${dropItem.name}！` : `已击败 ${event.name}`;
         messageUntil = game.time + 3.6;
       }
-      if (event.type === "victory" || event.type === "defeat") {
+      if (event.type === "raidVictory") {
         storeProgress(true);
-        if (event.type==="victory") {
-          clearInput();
-          releasePointer();
-          finaleUntil=game.time+.94;
-        } else endScreen(false);
+        syncProgress();
+        endScreen("victory");
+      }
+      if (event.type === "raidTimeout") {
+        storeProgress(true);
+        syncProgress();
+        endScreen("timeout");
+      }
+      if (event.type === "defeat") {
+        storeProgress(true);
+        endScreen("defeat");
       }
     }
   }
@@ -936,10 +1374,23 @@
 
   function togglePerspective() {
     if (isModal()) return;
+    game.frontView = false;
     game.thirdPerson = !game.thirdPerson;
     $("perspective").setAttribute("aria-pressed", String(game.thirdPerson));
+    $("hero-avatar")?.setAttribute("aria-pressed", "false");
     needsPaint = true;
     storeProgress();
+    scene.focus({preventScroll:true});
+  }
+
+  function toggleFrontView() {
+    if (isModal()) return;
+    const next = !game.frontView;
+    game.frontView = next;
+    if (next) game.thirdPerson = true;
+    $("perspective").setAttribute("aria-pressed", String(game.thirdPerson));
+    $("hero-avatar")?.setAttribute("aria-pressed", String(next));
+    needsPaint = true;
     scene.focus({preventScroll:true});
   }
 
@@ -948,6 +1399,16 @@
     if (event.code === "KeyB" && !event.repeat) {
       event.preventDefault();
       toggleBag();
+      return;
+    }
+    if (event.code === "KeyG" && !event.repeat) {
+      event.preventDefault();
+      toggleShop();
+      return;
+    }
+    if (event.code === "KeyO" && !event.repeat) {
+      event.preventDefault();
+      toggleSave();
       return;
     }
     if (isModal()) return;
@@ -1072,12 +1533,134 @@
   $("sound").addEventListener("click", () => { sound = !sound; save(soundKey, sound); updateSound(); audioEvent("click"); });
   $("toggle-map").addEventListener("click", toggleMap);
   $("perspective").addEventListener("click", togglePerspective);
+  $("hero-avatar")?.addEventListener("click", toggleFrontView);
   meleeButton.addEventListener("click", () => switchWeapon("weapon"));
   rangedButton.addEventListener("click", () => switchWeapon("ranged"));
   $("quiver").addEventListener("click",cycleArrow);
   $("bag-toggle").addEventListener("click", toggleBag);
   $("scene-bag").addEventListener("click", toggleBag);
   $("bag-close").addEventListener("click", toggleBag);
+  $("shop-toggle").addEventListener("click", toggleShop);
+  $("scene-shop").addEventListener("click", toggleShop);
+  $("shop-close").addEventListener("click", toggleShop);
+  $("save-toggle").addEventListener("click", toggleSave);
+  $("scene-save").addEventListener("click", toggleSave);
+  $("save-close").addEventListener("click", toggleSave);
+  $("save-dialog").addEventListener("close", () => {
+    if ($("end-screen").hidden) scene.focus({ preventScroll: true });
+    else $("resume").focus({ preventScroll: true });
+  });
+  $("quick-save").addEventListener("click", () => {
+    const ok = save(manualSlotKeys[0], JSON.stringify(makeRecord(game)));
+    storeProgress(true);
+    renderSaves();
+    show($("save-note"), ok ? `已保存至 存档位 1（${formatStamp(Date.now())}）` : "保存失败：浏览器存储不可用");
+    audioEvent("pickup");
+  });
+  $("export-save").addEventListener("click", () => {
+    const rec = makeRecord(game);
+    const blob = new Blob([JSON.stringify(rec, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `insect-raid-save-${new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    show($("save-note"), "已导出存档文件（.json），可在任意电脑导入恢复");
+    audioEvent("click");
+  });
+  $("import-save").addEventListener("click", () => $("import-save-file").click());
+  $("import-save-file").addEventListener("change", async event => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const rec = parseRecord(text);
+      if (!rec?.data || !Number.isFinite(rec.data.seed)) throw new Error("invalid");
+      loadSaveRecord(rec, `导入存档（${file.name}）`);
+      $("save-dialog").close();
+    } catch {
+      show($("save-note"), "导入失败：所选文件不是有效的《虫境摸金》存档 JSON");
+    }
+  });
+  $("save-slots").addEventListener("click", event => {
+    const btn = event.target.closest("button[data-save-action]");
+    if (!btn) return;
+    const { saveAction, key, label } = btn.dataset;
+    if (saveAction === "save") {
+      const ok = save(key, JSON.stringify(makeRecord(game)));
+      storeProgress(true);
+      renderSaves();
+      show($("save-note"), ok ? `已保存到 ${label}（${formatStamp(Date.now())}）` : "保存失败：浏览器存储不可用");
+      audioEvent("pickup");
+    } else if (saveAction === "load") {
+      const rec = parseRecord(read(key));
+      if (loadSaveRecord(rec, label)) $("save-dialog").close();
+      else show($("save-note"), `${label} 无法读取或为空`);
+    } else if (saveAction === "delete") {
+      removeKey(key);
+      renderSaves();
+      show($("save-note"), `已清空 ${label}`);
+      audioEvent("click");
+    }
+  });
+  $("return-lobby").addEventListener("click", goLobby);
+  $("shop-dialog").addEventListener("close", () => {
+    syncProgress();
+    if ($("end-screen").hidden) scene.focus({ preventScroll: true });
+    else $("resume").focus({ preventScroll: true });
+  });
+  $("sell-all").addEventListener("click", () => {
+    const res = Game.sellAllTreasures(game);
+    if (!res.ok) {
+      show($("shop-note"), res.reason === "not_in_lobby" ? "请先返回开局大厅再出售宝物" : "背包里没有可出售的宝物");
+      return;
+    }
+    show($("shop-note"), `已卖出 ${res.count} 件宝物，共获得 ¥${formatCoins(res.earned)}！`);
+    renderShop();
+    syncProgress();
+    storeProgress(true);
+    audioEvent("chest");
+    eventQueue();
+  });
+  $("shop-dialog").addEventListener("click", event => {
+    const btn = event.target.closest("button[data-shop-action]");
+    if (!btn) return;
+    const { shopAction, id } = btn.dataset;
+    if (shopAction === "buy") {
+      const res = Game.buyShopItem(game, id);
+      if (!res.ok) {
+        const reasons = {
+          not_in_lobby: "仅在开局大厅内才能购买装备",
+          left_lobby: "已离开大厅，本局无法再购买装备",
+          no_coins: "钱币不足",
+          owned: "已拥有该装备",
+          quiver_full: "箭袋已满",
+          bag_full: `${res.section ?? "背包"}已满，请先腾出空位`,
+        };
+        show($("shop-note"), reasons[res.reason] ?? "无法购买");
+        return;
+      }
+      show($("shop-note"), res.added ? `已购买 ${res.item.name}（+${res.added} 支箭）` : `已购买并装备 [${res.item.rarityLabel}] ${res.item.name}！`);
+      renderShop();
+      syncProgress();
+      storeProgress(true);
+      audioEvent("pickup");
+    } else if (shopAction === "sell") {
+      const res = Game.sellTreasure(game, id);
+      if (!res.ok) {
+        show($("shop-note"), "仅在开局大厅内才能出售宝物");
+        return;
+      }
+      show($("shop-note"), `已卖出 [${res.item.rarityLabel}] ${res.item.name}，获得 ¥${formatCoins(res.earned)}！`);
+      renderShop();
+      syncProgress();
+      storeProgress(true);
+      audioEvent("chest");
+      eventQueue();
+    }
+  });
   $("pickup").addEventListener("click", pickupLoot);
   $("potion-shortcut").addEventListener("click", () => quickDrink());
   $("speed-shortcut").addEventListener("click", () => quickDrink("speed"));
@@ -1095,6 +1678,7 @@
   $("reset-dialog").addEventListener("close", () => {
     if ($("reset-dialog").returnValue !== "reset") return;
     game = Game.create();
+    renderedFogVersion = -1;
     finaleUntil=0;
     storeProgress(true);
     $("end-screen").hidden = true;
@@ -1103,8 +1687,9 @@
     scene.focus({ preventScroll: true });
   });
   $("resume").addEventListener("click", () => {
-    if (game.dead) {
-      game = Game.create(Game.snapshot(game));
+    if (game.dead || game.raidFailed) {
+      game = Game.create();
+      renderedFogVersion = -1;
       storeProgress(true);
     }
     $("end-screen").hidden = true;
